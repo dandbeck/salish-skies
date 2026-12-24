@@ -1,1 +1,29 @@
-# salish-skies
+# Salish Skies
+
+A flight simulator and dogfight game for desktop and mobile browsers, set over Vancouver, Victoria and the water between.
+No build step: static files, WebGL 2, three.js (vendored).
+
+    python3 -m http.server 8000     # then open http://localhost:8000
+
+## Play
+- **NORAD scramble**: cockpit view at YVR as the canopy closes. Light the afterburners, take off, identify and stop the intruders.
+- **Dogfight**: waves of Su-35s. **Free flight**: CF-18 or an unarmed Cessna 172.
+
+Keyboard, mouse, gamepad and touch controls are listed under *Controls* in the menu.
+URL options: `?q=low|med|high`, `?noadapt=1` (fixed render resolution).
+
+## Code
+`js/engine.js` render pipeline, `js/shaders.js` sky, clouds, water reflections, tone mapping, `js/world.js` streamed terrain, trees and buildings,
+`js/sim*.js` flight model, AI and mission (no rendering; `node tools/test-sim.mjs`), `js/aircraft.js`, `js/cockpit.js`, `js/fx.js`,
+`js/hud-hornet.js` F/A-18 HUD and helmet symbology, `js/hud.js` other overlays, `js/input.js`, `js/audio.js`.
+`CONTRACT.md` describes the module interfaces.
+
+## Voices
+Radio and warning lines are synthetic speech from Kokoro-82M (Apache-2.0). `tools/voices/lines.mjs` lists them, `tools/voices/pack.py` builds `data/voices.mp3`.
+
+## Data
+`tools/bake_*.py` build the tiles from source data, `tools/pack.py` groups them into `data/pk`.
+- Contains modified Copernicus Sentinel data 2019 and 2023; far backdrop EOxCloudless 2016 by EOX (CC BY 4.0)
+- Buildings, roads, water: OpenStreetMap contributors, Overture Maps Foundation (ODbL)
+- Building heights: contains information licensed under the Open Government Licence - Vancouver
+- Terrain: Terrain Tiles (AWS open data) and their sources

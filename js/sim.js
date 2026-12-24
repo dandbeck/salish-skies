@@ -1,0 +1,577 @@
+// Flight + dogfight simulation. No DOM, no rendering. See CONTRACT.md.
+import * as THREE from 'three';
+import { PARAMS, G, clamp, derive, setHPR, stepPilot, stepGround, rotate, airDensity } from './sim-flight.js';
+import { SKILL, makeAi, lookAhead, flyAi, thinkFighter, thinkCivil, gunAi } from './sim-ai.js';
+import { Mission } from './sim-mission.js';
+
+const V3 = THREE.Vector3;
+export const BULLET_SPEED = 1050;
+const BULLET_LIFE = 2.1, MAX_BULLETS = 1024;
+const WAVES = [1, 2, 2, 3, 3, 4, 4];
+
+/**
+ * Where to point the nose so that rounds fired now meet the target. Writes a world point to `out`
+ * and returns time of flight in seconds, or -1 when there is no solution (out = target position).
+ */
+export function leadPoint(shooter, target, bulletSpeed, out) {
+  const dx = target.pos.x - shooter.pos.x, dy = target.pos.y - shooter.pos.y, dz = target.pos.z - shooter.pos.z;
+  const vx = target.vel.x - shooter.vel.x, vy = target.vel.y - shooter.vel.y, vz = target.vel.z - shooter.vel.z;
+  const a = vx * vx + vy * vy + vz * vz - bulletSpeed * bulletSpeed, b = 2 * (dx * vx + dy * vy + dz * vz), c = dx * dx + dy * dy + dz * dz;
+  out.copy(target.pos);
+  if (a > -1) return -1;
+  const disc = b * b - 4 * a * c; if (disc < 0) return -1;
+  const t = (-b - Math.sqrt(disc)) / (2 * a); if (!(t > 0) || t > 8) return -1;
+  const k = 0.5 * t * t, ka = target.accX === undefined ? 0 : k * 0.85;
+  out.set(target.pos.x + vx * t + (target.accX || 0) * ka, target.pos.y + vy * t + (target.accY || 0) * ka + G * k, target.pos.z + vz * t + (target.accZ || 0) * ka);
+  return t;
+}
+
+let planeId = 1, missileId = 1;
+
+function makePlane() {
+  return {
+    id: 0, kind: 'jet', team: 0, name: '', civil: false, hostile: false, pos: new V3(), quat: new THREE.Quaternion(), vel: new V3(),
+    throttle: 0, ab: 0, aoa: 0, slip: 0, g: 1, speed: 0, mach: 0, agl: 0, heading: 0, pitch: 0, roll: 0, health: 1, alive: true,
+    onGround: false, gear: 0, flaps: 0, brake: 0, stall: 0, surf: { ail: 0, ele: 0, rud: 0 }, rpm: 0, ammo: 0, missiles: 0, flares: 0, firing: false,
+    gearDown: false, wreck: false, // wreck: shot down, falling and burning until it hits the ground
+    // internals
+    P: PARAMS.jet, ax: new Float64Array(9), stick: { p: 0, r: 0, y: 0 }, ai: makeAi(), accX: 0, accY: 0, accZ: 0,
+    wx: 0, wy: 0, wr: 0, spool: 0, thrustMul: 1, gLimit: 9, gp: 0, gRoll: 0, gSl: 0, relP: 0, relR: 0, holdG: 0, holdR: 0, airT: 0,
+    groundY: 0, groundT: 0, gearMan: null, flapMan: null, gunAcc: 0, armor: 1, wreckT: 0, lastHit: -99, skillRef: SKILL.normal, gunEmptyT: 0, mslT: 0, role: '',
+  };
+}
+
+export class Sim {
+  constructor(world) {
+    this.world = world; this.mode = 'free'; this.difficulty = 'normal'; this.skill = SKILL.normal;
+    this.planes = []; this.missiles = []; this.flares = []; this.incoming = [];
+    this.score = 0; this.kills = 0; this.wave = 0; this.time = 0; this.target = null; this.lock = 0; this.mission = null;
+    this._planePool = []; this._free = [];
+    for (let i = 0; i < 14; i++) this._free.push(makePlane());
+    this._mFree = []; for (let i = 0; i < 24; i++) this._mFree.push({ id: 0, pos: new V3(), vel: new V3(), quat: new THREE.Quaternion(), alive: false, owner: null, target: null, decoy: null, age: 0, burning: false, ax: 0, ay: 0, az: 0, gMax: 30 });
+    this._fFree = []; for (let i = 0; i < 48; i++) this._fFree.push({ pos: new V3(), vel: new V3(), alive: false, age: 0 });
+    this.bullets = { n: 0, x: new Float64Array(MAX_BULLETS), y: new Float64Array(MAX_BULLETS), z: new Float64Array(MAX_BULLETS), vx: new Float32Array(MAX_BULLETS), vy: new Float32Array(MAX_BULLETS), vz: new Float32Array(MAX_BULLETS), age: new Float32Array(MAX_BULLETS), team: new Uint8Array(MAX_BULLETS) };
+    this._bOwner = new Array(MAX_BULLETS).fill(null);
+    this._cb = {}; this._ev = []; for (let i = 0; i < 16; i++) this._ev.push(new V3()); this._evI = 0;
+    this._lp = new V3(); this._tick = 0; this._locked = false; this._inc = false; this._waveT = -1; this._manualT = 0; this._tokT = 0; this._opts = null; this._occl = false; this._occlT = 0;
+    this.stats = { terrain: 0, shotDown: 0 };
+    this.player = this._free[0]; derive(this.player);
+  }
+
+  on(type, cb) { (this._cb[type] || (this._cb[type] = [])).push(cb); return () => { const l = this._cb[type], i = l.indexOf(cb); if (i >= 0) l.splice(i, 1); }; }
+  _emit(type, a, b, c) { const l = this._cb[type]; if (l) for (let i = 0; i < l.length; i++) l[i](a, b, c); }
+  _v(x, y, z) { const v = this._ev[this._evI = (this._evI + 1) & 15]; return v.set(x, y, z); }
+
+  // ---------------------------------------------------------------- setup
+  start(opts = {}) {
+    const o = this._opts = { mode: 'free', aircraft: 'jet', difficulty: 'normal', ...opts };
+    this.mode = o.mode; this.difficulty = SKILL[o.difficulty] ? o.difficulty : 'normal'; this.skill = SKILL[this.difficulty];
+    this.score = 0; this.kills = 0; this.wave = 0; this.time = 0; this._waveT = o.mode === 'dogfight' ? 3 : -1;
+    this._reset();
+    const armed = o.mode !== 'free';
+    if (armed && o.aircraft === 'cessna') this._emit('message', 'Combat needs the jet');
+    this.player = this._spawn(armed ? 'jet' : o.aircraft === 'cessna' ? 'cessna' : 'jet', 0, 'You', o.spawn || {});
+    this.player.throttle = this.player.onGround ? 0 : 0.7;
+    this.player.spool = this.player.throttle;
+    this.mission = null;
+    if (o.mode === 'free') for (let i = 0; i < 4; i++) this._spawnCivil(i);
+    if (o.mode === 'scramble') { this.mission = new Mission(this); this.mission.begin(); }
+  }
+
+  /** Put the player back in the air, keeping score and wave (dogfight) or restarting (other modes). */
+  respawn(spawn) {
+    if (this.mode === 'scramble') { this.start({ ...this._opts, spawn: spawn || this._opts.spawn }); return; }
+    const w = this.wave, s = this.score, k = this.kills;
+    this.start({ ...this._opts, spawn: spawn || this._opts.spawn });
+    if (this.mode === 'dogfight') { this.wave = Math.max(0, w - 1); this.score = s; this.kills = k; }
+  }
+
+  _reset() {
+    while (this.planes.length) this._free.push(this.planes.pop());
+    while (this.missiles.length) { const m = this.missiles.pop(); m.alive = false; this._mFree.push(m); }
+    while (this.flares.length) { const f = this.flares.pop(); f.alive = false; this._fFree.push(f); }
+    this.incoming.length = 0; this.bullets.n = 0; this.target = null; this.lock = 0;
+    if (this._locked) { this._locked = false; this._emit('lock', false); }
+    if (this._inc) { this._inc = false; this._emit('incoming', false); }
+  }
+
+  _spawn(kind, team, name, s) {
+    const p = this._free.pop() || makePlane(), P = PARAMS[kind], w = this.world;
+    p.id = planeId++; p.kind = kind; p.team = team; p.name = name; p.P = P; p.civil = false; p.hostile = team === 1; p.role = '';
+    const gy = w.heightAt(s.x || 0, s.z || 0), ground = !!s.onGround;
+    p.pos.set(s.x || 0, ground ? gy + P.gearH : Math.max(s.y ?? 1500, gy + 150), s.z || 0);
+    p.heading = s.heading || 0;
+    const sp = s.speed ?? (ground ? 0 : kind === 'cessna' ? 58 : kind === 'bear' ? 165 : 230);
+    // start trimmed so the nose does not bob
+    const trim = ground ? 0 : clamp((P.mass * G / Math.max(1, 0.5 * airDensity(p.pos.y) * sp * sp * P.S) - P.CL0) / P.CLa, -0.05, 0.25);
+    setHPR(p.quat, p.heading, trim, 0);
+    p.vel.set(Math.sin(p.heading) * sp, 0, -Math.cos(p.heading) * sp);
+    p.onGround = ground; p.gearDown = ground || kind === 'cessna'; p.gear = p.gearDown ? 1 : 0; p.gearMan = p.flapMan = null;
+    p.flaps = ground && kind === 'jet' ? 0.5 : 0; p.brake = 0; p.stall = 0; p.ab = 0; p.g = 1; p.aoa = p.slip = 0;
+    p.health = 1; p.alive = true; p.wreck = false; p.wreckT = 0; p.throttle = p.spool = ground ? 0 : 0.7; p.rpm = 0.35;
+    p.ammo = P.ammo; p.missiles = P.missiles; p.flares = P.flares; p.firing = false; p.gunAcc = 0; p.gunEmptyT = 0; p.mslT = 0;
+    p.wx = p.wy = p.wr = p.gp = p.gRoll = p.gSl = p.relP = p.relR = p.holdG = p.holdR = 0; p.airT = 0; p.accX = p.accY = p.accZ = 0;
+    p.stick.p = p.stick.r = p.stick.y = 0; p.surf.ail = p.surf.ele = p.surf.rud = 0; p.thrustMul = 1; p.gLimit = P.gMax; p.armor = 1; p.lastHit = -99;
+    p.groundY = gy; p.groundT = 0; p.agl = p.pos.y - gy;
+    const a = p.ai; a.mode = 'attack'; a.t = a.atkT = a.defCd = a.burstT = a.ex = a.ey = a.far = 0; a.pauseT = 1.5; a.mslCd = 6 + Math.random() * 6; a.flareCd = 0;
+    a.think = Math.random() * 0.1; a.token = false; a.target = null; a.lead = null; a.skill = 0; a.wT = 0; a.wx = p.pos.x; a.wz = p.pos.z; a.avoid = a.pull = false; a.minG = -1;
+    a.dx = Math.sin(p.heading); a.dy = 0; a.dz = -Math.cos(p.heading); a.side = Math.random() < 0.5 ? -1 : 1; a.jink = Math.random() * 6; a.slot = p.id % 7;
+    derive(p); this.planes.push(p); return p;
+  }
+
+  _spawnFighter(team, name, s, sk) {
+    const p = this._spawn(team === 1 ? 'bandit' : 'jet', team, name, s), S = team === 1 ? this.skill : SKILL.normal;
+    p.ai.skill = clamp(sk, 0, 1); p.skillRef = SKILL.normal; p.thrustMul = team === 1 ? S.thrust : 1;
+    p.gLimit = Math.max(6.5, S.g * 1.1); p.armor = team === 1 ? S.hp * (1 + sk * 0.3) : 30; return p;
+  }
+
+  _spawnCivil(i) {
+    const q = this.player, b = i * 1.7 + 0.6, r = 1200 + i * 900, x = q.pos.x + Math.sin(b) * r, z = q.pos.z + Math.cos(b) * r;
+    const p = this._spawn('cessna', 0, 'C-G' + 'ABDF'[i % 4] + 'KTZ', { x, z, y: Math.max(this._maxGround(x, z, 1500) + 400, clamp(q.pos.y - 100 + i * 60, 500, 2500)), heading: i * 2.1, speed: 55 });
+    p.civil = true; p.flapMan = 0;
+  }
+  _maxGround(x, z, r) {
+    let m = this.world.heightAt(x, z);
+    for (let i = 0; i < 16; i++) { const k = r * (i & 1 ? 1 : 0.5), a = i * 0.785; m = Math.max(m, this.world.heightAt(x + Math.sin(a) * k, z + Math.cos(a) * k)); }
+    return m;
+  }
+
+  _startWave() {
+    const n = ++this.wave, q = this.player, cnt = n <= WAVES.length ? WAVES[n - 1] : 5, sk = Math.min(1, (n - 1) * 0.12);
+    const base = q.heading + (Math.random() - 0.5) * 1.6;
+    for (let i = 0; i < cnt; i++) {
+      const a = base + (i - (cnt - 1) / 2) * 0.12, r = 5200 + Math.random() * 1800 + i * 150;
+      this._placeFighter(this._spawnFighter(1, 'Bandit ' + (i + 1), {}, sk), a, r);
+    }
+    if (n >= 3) {
+      let w = null; for (const p of this.planes) if (p.team === 0 && !p.civil && p !== q && p.alive) w = p;
+      if (!w) { w = this._spawnFighter(0, 'Viper 2', {}, 0); this._placeFighter(w, q.heading + 2.4, 700); w.vel.copy(q.vel).setLength(Math.max(200, q.speed)); w.heading = q.heading; setHPR(w.quat, q.heading, 0, 0); derive(w); this._emit('message', 'Viper 2 is on your wing'); }
+      else { w.missiles = 3; w.ammo = w.P.ammo; }
+    }
+    this._emit('wave', n); this._emit('message', cnt === 1 ? 'Bandit inbound' : cnt + ' bandits inbound');
+  }
+  /** Position a fighter relative to the player, pointed at the player, clear of terrain. */
+  _placeFighter(p, bearing, r) {
+    const q = this.player, x = q.pos.x + Math.sin(bearing) * r, z = q.pos.z - Math.cos(bearing) * r;
+    const y = Math.max(this._maxGround(x, z, 2200) + 500, clamp(q.pos.y + (Math.random() - 0.4) * 700, 900, 6000)), h = bearing + Math.PI, sp = 225;
+    p.pos.set(x, y, z); p.heading = h; setHPR(p.quat, h, 0, 0); p.vel.set(Math.sin(h) * sp, 0, -Math.cos(h) * sp); p.wx = p.wy = p.wr = 0; p.ai.far = 0; p.groundT = 0; derive(p);
+  }
+  _refill(p) { p.ammo = p.P.ammo; p.missiles = p.P.missiles; p.flares = p.P.flares; p.gunEmptyT = 0; }
+
+  // ---------------------------------------------------------------- main step
+  update(dt, controls) {
+    if (!(dt > 0)) return;
+    dt = Math.min(dt, 0.1); this.time += dt; this._tick++;
+    const c = controls || {}, q = this.player;
+    if (this.mission) this.mission.preStep(dt, c);
+    if (q.alive) this._edges(c);
+    // Substeps divide the frame exactly (<= 1/120 s player, <= 1/60 s everything else): no accumulator jitter.
+    const n = Math.ceil(dt * 120 - 1e-6), m = Math.ceil(dt * 60 - 1e-6), h = dt / n, H = dt / m;
+    for (let i = 0; i < n && q.alive; i++) this._stepPlayer(h, c);
+    this._assign(dt);
+    for (let i = 0; i < m; i++) {
+      for (let j = this.planes.length - 1; j >= 0; j--) {
+        const p = this.planes[j];
+        if (p.wreck) this._stepWreck(p, H); else if (p !== q && p.alive) this._stepAi(p, H);
+      }
+      if (q.alive) this._playerGun(H, c);
+      this._stepMissiles(H); this._stepFlares(H); this._stepBullets(H);
+    }
+    for (let j = this.planes.length - 1; j >= 0; j--) { const p = this.planes[j]; if (p !== q && !p.alive && !p.wreck) this._remove(j); }
+    this._targeting(dt, c); this._collide(); this._rearm(dt); this._waves(dt);
+    if (this.mission) this.mission.update(dt);
+  }
+  _remove(j) {
+    const p = this.planes[j]; this.planes.splice(j, 1); this._free.push(p);
+    for (const o of this.planes) if (o.ai.target === p) o.ai.target = o.ai.lead = null;
+    for (const m of this.missiles) { if (m.target === p) m.target = null; }
+    if (this.target === p) this.target = null;
+  }
+
+  _edges(c) {
+    const q = this.player;
+    if (c.gear) { c.gear = false; if (q.P.afterburner && !q.onGround) { q.gearMan = !q.gearDown; } }
+    if (c.flaps) { c.flaps = false; const f = q.flapMan === null ? q.flaps : q.flapMan; q.flapMan = f > 0.75 ? 0 : f > 0.25 ? 1 : 0.5; }
+    if (c.flare) { c.flare = false; if (q.flares > 0) { this._dropFlare(q); this._dropFlare(q); } }
+    if (c.missile) {
+      c.missile = false;
+      if (q.P.missiles) {
+        if (q.missiles <= 0) this._emit('message', 'Missiles rearming');
+        else if (this.lock >= 1 && this.target) { this._launch(q, this.target); }
+        else this._emit('message', this.target && !this.target.hostile ? 'Weapons hold' : 'No lock');
+      }
+    }
+    if (c.cycleTarget) { c.cycleTarget = false; this._cycle(); }
+  }
+
+  _stepPlayer(h, c) {
+    const q = this.player, P = q.P;
+    let pitch = clamp(c.pitch || 0, -1, 1), roll = clamp(c.roll || 0, -1, 1), yaw = clamp(c.yaw || 0, -1, 1), brake = !!c.brake;
+    q.throttle = c.boost ? 1 : clamp(c.throttle ?? q.throttle, 0, 1);
+    if (this.mission && this.mission.locked) { q.throttle = Math.min(q.throttle, 0.05); brake = true; }
+    q.brake += ((brake ? 1 : 0) - q.brake) * Math.min(1, h * 5);
+    if (!P.afterburner && !q.onGround) q.brake = 0;
+    // gear and flaps
+    if (P.afterburner && !q.onGround) {
+      const auto = q.gearDown ? !(q.agl > 12 && (q.vel.y > 3 || q.speed > 130)) : q.agl < 160 && q.speed < 105 && q.vel.y < -0.5;
+      if (q.gearMan !== null && q.gearMan === auto) q.gearMan = null;
+      if (q.speed > 210) q.gearMan = null;
+      q.gearDown = q.gearMan === null ? auto : q.gearMan;
+    }
+    q.gear = clamp(q.gear + (q.gearDown ? h : -h) / 2.4, 0, 1);
+    const fAuto = P.afterburner ? (q.onGround ? 0.5 : q.speed < 120 && (q.gearDown || q.speed < 85) ? (q.vel.y < 0 && q.gearDown ? 1 : 0.5) : 0) : 0;
+    let fT = q.flapMan === null ? fAuto : q.flapMan; if (P.afterburner && q.speed > 150) { q.flapMan = null; fT = 0; }
+    q.flaps += clamp(fT - q.flaps, -h * 0.5, h * 0.5);
+
+    if (q.onGround) {
+      const cause = stepGround(q, h, this.world, pitch, roll, yaw, brake || (this.mission && this.mission.locked));
+      if (cause) { this._crash(q, cause); return; }
+      q.groundY = this.world.heightAt(q.pos.x, q.pos.z);
+      if (q.speed > 8 && this.world.obstacleAt(q.pos.x, q.pos.z) > q.groundY + 4 + P.gearH) this._crash(q, 'building');
+      return;
+    }
+    q.airT += h;
+    stepPilot(q, h, pitch, roll, yaw);
+    this._terrain(q, h, true);
+  }
+
+  /** Ground / water / building contact while airborne. */
+  _terrain(p, h, pilot) {
+    p.groundT -= h;
+    if (p.groundT <= 0 || p.agl < 60) {
+      p.groundY = this.world.heightAt(p.pos.x, p.pos.z);
+      p.groundT = p.agl > 400 ? 0.1 : 0;
+    }
+    p.agl = p.pos.y - p.groundY;
+    if (p.agl > 420) return;
+    const P = p.P;
+    if (p.agl > 6) { // buildings and bridges
+      const o = this.world.obstacleAt(p.pos.x, p.pos.z);
+      if (o > p.groundY + 6 && p.pos.y - P.bellyH < o) { this._crash(p, 'building'); }
+      return;
+    }
+    const legs = p.gear > 0.3 ? P.gearH : P.bellyH;
+    if (p.agl > legs) return;
+    if (this.world.isWater(p.pos.x, p.pos.z) && p.groundY < 0.8) { this._crash(p, 'water'); return; }
+    if (!pilot) { this._crash(p, 'terrain'); return; }
+    const V = Math.max(1, Math.hypot(p.vel.x, p.vel.z)), fx = p.vel.x / V, fz = p.vel.z / V, d = 6;
+    const sF = (this.world.heightAt(p.pos.x + fx * d, p.pos.z + fz * d) - this.world.heightAt(p.pos.x - fx * d, p.pos.z - fz * d)) / (2 * d);
+    const sink = sF * V - p.vel.y;
+    if (sink < 0) return;
+    if (p.gear <= 0.3 || sink > P.sinkMax || Math.abs(p.roll) > 0.6 || p.pitch < -0.2 || p.pitch > 0.42 || Math.abs(sF) > 0.25 || Math.abs(p.slip) > 0.6) { this._crash(p, 'terrain'); return; }
+    p.onGround = true; p.gSl = Math.atan(sF); p.gp = clamp(p.pitch - p.gSl, 0, 0.3); p.gRoll = p.roll; p.pos.y = p.groundY + P.gearH; p.wr = 0;
+    if (p.airT > 1) this._emit('touchdown', sink * 196.85);
+  }
+
+  _stepAi(p, h) {
+    const a = p.ai, bear = p.kind === 'bear';
+    a.think -= h;
+    if (a.think <= 0) {
+      const dt = p.civil ? 0.3 : bear ? 0.25 : 0.1; a.think += dt; if (a.think < 0) a.think = dt;
+      if (p.civil) thinkCivil(this, p);
+      else if (this.mission && this.mission.think(p, dt)) { /* mission script flew it */ }
+      else thinkFighter(this, p, dt);
+      lookAhead(this.world, p, p.civil ? 200 : bear ? 500 : 200);
+    }
+    if (p.civil && p.pos.distanceToSquared(this.player.pos) > 16000 * 16000) {
+      const b = this.player.heading + (Math.random() - 0.5) * 2, r = 6000, x = this.player.pos.x + Math.sin(b) * r, z = this.player.pos.z - Math.cos(b) * r;
+      p.pos.set(x, Math.max(this._maxGround(x, z, 1500) + 400, 600), z); p.groundT = 0; a.wT = 0;
+    }
+    const S = p.team === 1 ? this.skill : p.skillRef;
+    flyAi(p, h, a.g, p.civil ? 0.5 : bear ? p.P.pMax : S.roll);
+    if (!p.civil && !bear) gunAi(this, p, h);
+    this._terrain(p, h, false);
+  }
+
+  _stepWreck(p, h) {
+    p.wreckT += h; const v = p.vel, k = 1 - 0.12 * h;
+    v.x *= k; v.z *= k; v.y = v.y * k - G * h;
+    p.pos.x += v.x * h; p.pos.y += v.y * h; p.pos.z += v.z * h;
+    rotate(p.quat, 0.5 * h, 0.2 * h, -2.6 * h * p.ai.side); derive(p);
+    const g = this.world.obstacleAt(p.pos.x, p.pos.z); p.agl = p.pos.y - g;
+    if (p.agl < 1) {
+      p.wreck = false; p.pos.y = g + 1; p.vel.set(0, 0, 0); p.speed = 0;
+      this._emit('explode', this._v(p.pos.x, g + 1, p.pos.z), 1.3, this.world.isWater(p.pos.x, p.pos.z) ? 'water' : 'ground');
+    } else if (p.wreckT > 25) p.wreck = false;
+  }
+
+  // ---------------------------------------------------------------- damage
+  _crash(p, cause) {
+    if (!p.alive) return;
+    p.alive = false; p.wreck = false; p.health = 0; p.firing = false; p.throttle = 0; p.ab = 0;
+    this._emit('explode', this._v(p.pos.x, Math.max(p.pos.y, p.groundY), p.pos.z), 1.5, cause === 'water' ? 'water' : 'ground');
+    p.vel.set(0, 0, 0); p.speed = 0;
+    if (p === this.player) this._playerDown(cause);
+    else { this.stats.terrain++; this._killed(p, this.time - p.lastHit < 12); }
+  }
+  _playerDown(cause) {
+    this.lock = 0; if (this.mission) this.mission.playerDown(cause);
+    this._emit('playerDown', cause);
+  }
+  _killed(p, byPlayer) {
+    if (p.team === 1 && byPlayer) { this.kills++; this.score += (p.kind === 'bear' ? 250 : 100) * (this.difficulty === 'ace' ? 2 : this.difficulty === 'easy' ? 1 : 1.5); }
+    this._emit('kill', p, byPlayer);
+    if (this.mission) this.mission.onKill(p, byPlayer);
+  }
+  _damage(p, amt, x, y, z, owner) {
+    if (!p.alive) return;
+    const by = owner === this.player; p.health -= amt; if (by) p.lastHit = this.time;
+    this._emit('hit', p, this._v(x, y, z), by);
+    if (by && this.mission) this.mission.onAttack(p);
+    if (p.health > 0) return;
+    p.health = 0; p.alive = false; p.wreck = true; p.wreckT = 0; p.firing = false; p.ab = 0; p.throttle = 0;
+    this._emit('explode', this._v(p.pos.x, p.pos.y, p.pos.z), p.kind === 'bear' ? 2.2 : 1.2, 'air');
+    if (p === this.player) this._playerDown('shot'); else { this.stats.shotDown++; this._killed(p, by || this.time - p.lastHit < 6); }
+  }
+  _collide() {
+    const q = this.player; if (!q.alive || q.onGround) return;
+    for (const p of this.planes) {
+      if (p === q || !p.alive) continue;
+      const r = p.kind === 'bear' ? 20 : 8;
+      if (p.pos.distanceToSquared(q.pos) < r * r) { this._damage(p, 2, p.pos.x, p.pos.y, p.pos.z, q); this._damage(q, this.difficulty === 'easy' ? 0.5 : 2, q.pos.x, q.pos.y, q.pos.z, p); }
+    }
+  }
+
+  // ---------------------------------------------------------------- guns
+  _lead(p, t, a) { const r = leadPoint(p, t, BULLET_SPEED, this._lp); a.wx = this._lp.x; a.wy = this._lp.y; a.wz = this._lp.z; return r; }
+
+  _playerGun(h, c) {
+    const q = this.player; q.firing = false;
+    if (!q.P.gunRate || !c.fire || q.onGround || q.ammo <= 0 || (this.mission && this.mission.locked)) return;
+    q.firing = true;
+    // slight aim assist: any enemy whose lead point is inside a small cone bends the rounds to it
+    let best = null, bc = Math.cos(this.skill.assist);
+    for (const p of this.planes) {
+      if (p.team !== 1 || !p.alive || !p.hostile) continue;
+      const t = leadPoint(q, p, BULLET_SPEED, this._lp); if (t < 0 || t > 1.7) continue;
+      const x = this._lp.x - q.pos.x, y = this._lp.y - q.pos.y, z = this._lp.z - q.pos.z, l = Math.sqrt(x * x + y * y + z * z), k = (x * q.ax[6] + y * q.ax[7] + z * q.ax[8]) / l;
+      if (k > bc) { bc = k; best = p; }
+    }
+    this._gun(q, h, best, 0, 0);
+  }
+  /** Fire for h seconds. With `t`, rounds are aimed at its lead point offset by ex/ey radians, else along the nose. */
+  _gun(p, h, t, ex, ey) {
+    if (p.ammo <= 0) { p.firing = false; return; }
+    const ai = p !== this.player, rate = ai ? 25 : p.P.gunRate, b = this.bullets, a = p.ax;
+    p.gunAcc += rate * h;
+    if (p.gunAcc < 1) return;
+    let dx = a[6], dy = a[7], dz = a[8];
+    if (t && leadPoint(p, t, BULLET_SPEED, this._lp) > 0) {
+      const x = this._lp.x - p.pos.x, y = this._lp.y - p.pos.y, z = this._lp.z - p.pos.z, l = 1 / Math.sqrt(x * x + y * y + z * z), k = ai ? 1 : 0.75;
+      if ((x * dx + y * dy + z * dz) * l > 0.99) { dx += (x * l - dx) * k; dy += (y * l - dy) * k; dz += (z * l - dz) * k; }
+    }
+    while (p.gunAcc >= 1 && p.ammo > 0) {
+      p.gunAcc -= 1; p.ammo--;
+      if (b.n < MAX_BULLETS) {
+        const i = b.n++, sx = ex + (Math.random() - 0.5) * 0.006, sy = ey + (Math.random() - 0.5) * 0.006, f = p.gunAcc / rate;
+        const vx = p.vel.x + (dx + a[0] * sx + a[3] * sy) * BULLET_SPEED, vy = p.vel.y + (dy + a[1] * sx + a[4] * sy) * BULLET_SPEED, vz = p.vel.z + (dz + a[2] * sx + a[5] * sy) * BULLET_SPEED;
+        b.x[i] = p.pos.x + a[6] * 7 + (vx - p.vel.x) * f; b.y[i] = p.pos.y + a[7] * 7 + (vy - p.vel.y) * f; b.z[i] = p.pos.z + a[8] * 7 + (vz - p.vel.z) * f;
+        b.vx[i] = vx; b.vy[i] = vy; b.vz[i] = vz; b.age[i] = 0; b.team[i] = p.team; this._bOwner[i] = p;
+      }
+      if (this.mission && !ai) this.mission.stats.shots++;
+      this._emit('fire', p);
+    }
+  }
+  _killBullet(i) {
+    const b = this.bullets, l = --b.n;
+    if (i !== l) { b.x[i] = b.x[l]; b.y[i] = b.y[l]; b.z[i] = b.z[l]; b.vx[i] = b.vx[l]; b.vy[i] = b.vy[l]; b.vz[i] = b.vz[l]; b.age[i] = b.age[l]; b.team[i] = b.team[l]; this._bOwner[i] = this._bOwner[l]; }
+    this._bOwner[l] = null;
+  }
+  _stepBullets(h) {
+    const b = this.bullets, S = this.skill, w = this.world; this._bt = (this._bt || 0) + 1;
+    for (let i = b.n - 1; i >= 0; i--) {
+      b.age[i] += h; if (b.age[i] > BULLET_LIFE) { this._killBullet(i); continue; }
+      b.vy[i] -= G * h;
+      const mx = b.vx[i] * h, my = b.vy[i] * h, mz = b.vz[i] * h, x0 = b.x[i], y0 = b.y[i], z0 = b.z[i], team = b.team[i], own = this._bOwner[i];
+      b.x[i] = x0 + mx; b.y[i] = y0 + my; b.z[i] = z0 + mz;
+      let hit = false;
+      for (let j = 0; j < this.planes.length; j++) {
+        const p = this.planes[j]; if (p.team === team || !p.alive) continue;
+        // swept test in the target's frame (planes have already moved this step)
+        const vx = mx - p.vel.x * h, vy = my - p.vel.y * h, vz = mz - p.vel.z * h;
+        const rx = x0 - (p.pos.x - p.vel.x * h), ry = y0 - (p.pos.y - p.vel.y * h), rz = z0 - (p.pos.z - p.vel.z * h);
+        const t = clamp(-(rx * vx + ry * vy + rz * vz) / (vx * vx + vy * vy + vz * vz + 1e-9), 0, 1);
+        const cx = rx + vx * t, cy = ry + vy * t, cz = rz + vz * t, R = p === this.player ? 6 : p.P.radius;
+        if (cx * cx + cy * cy + cz * cz < R * R) {
+          const dmg = p === this.player ? S.dmg : p.kind === 'bear' ? 1 / 45 : 1 / p.armor;
+          if (own === this.player && this.mission) this.mission.stats.hits++;
+          this._damage(p, dmg, p.pos.x + cx * 0.4, p.pos.y + cy * 0.4, p.pos.z + cz * 0.4, own); hit = true; break;
+        }
+      }
+      if (hit) { this._killBullet(i); continue; }
+      if (b.y[i] < 3500 && (i + this._bt) % 3 === 0) {
+        const g = w.obstacleAt(b.x[i], b.z[i]);
+        if (b.y[i] < g) { this._emit('impact', this._v(b.x[i], g, b.z[i]), g < 0.8 && w.isWater(b.x[i], b.z[i]) ? 'water' : 'ground'); this._killBullet(i); }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- missiles and flares
+  _mayMissile(p, t) {
+    if (t !== this.player) return true;
+    if (t.onGround || (this.time < 12)) return false;
+    let n = 0; for (const m of this.missiles) if (m.target === t) n++;
+    return n < this.skill.maxAir;
+  }
+  _launch(p, t) {
+    const m = this._mFree.pop(); if (!m) return null;
+    p.missiles--; m.id = missileId++; m.alive = true; m.owner = p; m.target = t; m.decoy = null; m.age = 0; m.burning = true; m.ax = m.ay = m.az = 0;
+    m.gMax = p === this.player ? 30 : p.team === 0 ? 24 : this.skill.missileG;
+    const s = p.missiles & 1 ? 1 : -1, a = p.ax;
+    m.pos.set(p.pos.x + a[0] * 3.5 * s - a[3], p.pos.y + a[1] * 3.5 * s - a[4], p.pos.z + a[2] * 3.5 * s - a[5]);
+    m.vel.set(p.vel.x + a[6] * 25 - a[3] * 4, p.vel.y + a[7] * 25 - a[4] * 4, p.vel.z + a[8] * 25 - a[5] * 4); m.quat.copy(p.quat);
+    this.missiles.push(m); if (p === this.player && this.mission) this.mission.stats.missilesFired++;
+    this._emit('missile', m); return m;
+  }
+  _dropFlare(p) {
+    if (p.flares <= 0) return; const f = this._fFree.pop() || this.flares.shift();
+    p.flares--; f.alive = true; f.age = 0; f.pos.copy(p.pos); const a = p.ax, s = p.flares & 1 ? 14 : -14;
+    f.vel.set(p.vel.x * 0.85 + a[0] * s - a[3] * 22, p.vel.y * 0.85 + a[1] * s - a[4] * 22, p.vel.z * 0.85 + a[2] * s - a[5] * 22);
+    this.flares.push(f); this._emit('flare', f);
+    let pr = p === this.player ? this.skill.playerFlare : p.team === 0 ? 0.5 : 0.35 + 0.15 * p.ai.skill;
+    if (p === this.player) pr = 1 - Math.sqrt(1 - pr); // two per press
+    if (p.ab > 0.5) pr *= 0.7;
+    for (const m of this.missiles) if (m.target === p && m.pos.distanceToSquared(p.pos) < 3500 * 3500 && Math.random() < pr) { m.target = null; m.decoy = f; }
+  }
+  _stepFlares(h) {
+    for (let i = this.flares.length - 1; i >= 0; i--) {
+      const f = this.flares[i], k = Math.exp(-0.9 * h); f.age += h;
+      f.vel.x *= k; f.vel.z *= k; f.vel.y = f.vel.y * k - G * h; f.pos.addScaledVector(f.vel, h);
+      if (f.age > 4.5) { f.alive = false; this.flares.splice(i, 1); this._fFree.push(f); }
+    }
+  }
+  _stepMissiles(h) {
+    for (let i = this.missiles.length - 1; i >= 0; i--) {
+      const m = this.missiles[i], v = m.vel; m.age += h; m.burning = m.age < 4;
+      if (m.decoy && !m.decoy.alive) m.decoy = null;
+      if (m.target && !m.target.alive) m.target = null;
+      const t = m.target, T = t || m.decoy, V = Math.max(1, v.length()), ux = v.x / V, uy = v.y / V, uz = v.z / V;
+      let cx = 0, cy = 0, cz = 0;
+      if (T && m.age > 0.3) {
+        const rx = T.pos.x - m.pos.x, ry = T.pos.y - m.pos.y, rz = T.pos.z - m.pos.z, R2 = rx * rx + ry * ry + rz * rz + 1, R = Math.sqrt(R2);
+        const cosL = (rx * ux + ry * uy + rz * uz) / R;
+        if (cosL < 0.42 && m.age > 0.7) { m.target = null; m.decoy = null; }
+        else {
+          const wx = T.vel.x - v.x, wy = T.vel.y - v.y, wz = T.vel.z - v.z;
+          const ox = (ry * wz - rz * wy) / R2, oy = (rz * wx - rx * wz) / R2, oz = (rx * wy - ry * wx) / R2;
+          cx = 4 * (wy * oz - wz * oy); cy = 4 * (wz * ox - wx * oz) + G; cz = 4 * (wx * oy - wy * ox);
+          // slow after launch: PN alone is lazy, so also pull the nose to the target
+          const k = Math.max(0, 1.5 - m.age) * 60; cx += (rx / R - ux * cosL) * k; cy += (ry / R - uy * cosL) * k; cz += (rz / R - uz * cosL) * k;
+          const d = cx * ux + cy * uy + cz * uz; cx -= ux * d; cy -= uy * d; cz -= uz * d;
+          const lim = m.gMax * G * clamp(V / 420, 0.25, 1), c = Math.sqrt(cx * cx + cy * cy + cz * cz);
+          if (c > lim) { const s = lim / c; cx *= s; cy *= s; cz *= s; }
+          // a hard beaming turn can break the seeker's hold
+          if (t && t.g > (t.P.gMax > 5 ? 5 : 9) && R < 2600) {
+            const asp = Math.abs(rx * t.ax[6] + ry * t.ax[7] + rz * t.ax[8]) / R;
+            if (asp < 0.45 && Math.random() < h * (t === this.player ? 0.55 : 0.12)) m.target = null;
+          }
+        }
+      }
+      const kl = 1 - Math.exp(-h / 0.1); m.ax += (cx - m.ax) * kl; m.ay += (cy - m.ay) * kl; m.az += (cz - m.az) * kl;
+      const acc = (m.burning ? 210 : 0) - 9e-5 * V * V * airDensity(m.pos.y) / 1.225 - (m.ax * m.ax + m.ay * m.ay + m.az * m.az) * 0.00035;
+      const x0 = m.pos.x, y0 = m.pos.y, z0 = m.pos.z;
+      v.x += (ux * acc + m.ax) * h; v.y += (uy * acc + m.ay - G) * h; v.z += (uz * acc + m.az) * h;
+      m.pos.x += v.x * h; m.pos.y += v.y * h; m.pos.z += v.z * h;
+      aimQuat(m.quat, v);
+      // proximity fuze, swept in each enemy's frame
+      let boom = false;
+      if (m.age > 0.45) for (const p of this.planes) {
+        if (!p.alive || p.team === m.owner.team || p.civil || !p.hostile && p !== t && p.team === 1) continue;
+        const vx = m.pos.x - x0 - p.vel.x * h, vy = m.pos.y - y0 - p.vel.y * h, vz = m.pos.z - z0 - p.vel.z * h;
+        const rx = x0 - p.pos.x + p.vel.x * h, ry = y0 - p.pos.y + p.vel.y * h, rz = z0 - p.pos.z + p.vel.z * h;
+        const s = clamp(-(rx * vx + ry * vy + rz * vz) / (vx * vx + vy * vy + vz * vz + 1e-9), 0, 1), R = p === this.player ? 10 : p.kind === 'bear' ? 24 : 13;
+        const dx = rx + vx * s, dy = ry + vy * s, dz = rz + vz * s;
+        if (dx * dx + dy * dy + dz * dz < R * R && (s < 1 || dx * dx + dy * dy + dz * dz < 9)) {
+          const x = p.pos.x + dx, y = p.pos.y + dy, z = p.pos.z + dz; boom = true;
+          this._emit('explode', this._v(x, y, z), 0.7, 'air');
+          this._damage(p, p === this.player ? this.skill.mDmg : p.kind === 'bear' ? 0.55 : p.team === 0 ? 0.5 : 1.1, x, y, z, m.owner); break;
+        }
+      }
+      if (!boom && m.pos.y < 3500) {
+        const g = this.world.obstacleAt(m.pos.x, m.pos.z);
+        if (m.pos.y < g) { boom = true; this._emit('explode', this._v(m.pos.x, g, m.pos.z), 0.7, g < 0.8 && this.world.isWater(m.pos.x, m.pos.z) ? 'water' : 'ground'); }
+      }
+      if (!boom && (m.age > 16 || (m.age > 5 && !m.target && !m.decoy && V < 260))) { boom = true; this._emit('explode', this._v(m.pos.x, m.pos.y, m.pos.z), 0.4, 'air'); }
+      if (boom) { m.alive = false; m.target = null; m.decoy = null; this.missiles.splice(i, 1); this._mFree.push(m); }
+    }
+    const inc = this.incoming; inc.length = 0;
+    for (let i = 0; i < this.missiles.length; i++) if (this.missiles[i].target === this.player) inc.push(this.missiles[i]);
+    if ((inc.length > 0) !== this._inc) { this._inc = inc.length > 0; this._emit('incoming', this._inc); }
+  }
+
+  // ---------------------------------------------------------------- targeting
+  _score(p) {
+    const q = this.player, x = p.pos.x - q.pos.x, y = p.pos.y - q.pos.y, z = p.pos.z - q.pos.z, R = Math.sqrt(x * x + y * y + z * z) + 1;
+    return Math.acos(clamp((x * q.ax[6] + y * q.ax[7] + z * q.ax[8]) / R, -1, 1)) + R / 9000 + (p.kind === 'bear' && this._anyFighter ? 2 : 0);
+  }
+  _cycle() {
+    if (!this.player.P.missiles) return;
+    let best = null, first = null; const id = this.target ? this.target.id : 0;
+    for (const p of this.planes) { if (p.team !== 1 || !p.alive) continue; if (p.id > id && (!best || p.id < best.id)) best = p; if (!first || p.id < first.id) first = p; }
+    const t = best || first; if (t !== this.target) this.lock = 0; this.target = t; this._manualT = 8;
+  }
+  _targeting(dt) {
+    const q = this.player; this._manualT -= dt;
+    if (this.target && !this.target.alive) { this.target = null; this.lock = 0; this._manualT = 0; }
+    if (!q.alive || !q.P.missiles) { this.target = null; this.lock = 0; }
+    else {
+      if (this._manualT <= 0 || !this.target) {
+        let best = null, bs = 1e9; this._anyFighter = false;
+        for (const p of this.planes) if (p.team === 1 && p.alive && p.hostile && p.kind === 'bandit') this._anyFighter = true;
+        for (const p of this.planes) if (p.team === 1 && p.alive) { const s = this._score(p) - (p === this.target ? 0.35 : 0); if (s < bs) { bs = s; best = p; } }
+        if (best !== this.target) { this.target = best; this.lock = 0; }
+      }
+      const t = this.target; let ok = false;
+      if (t && t.hostile && q.missiles > 0 && !q.onGround) {
+        const x = t.pos.x - q.pos.x, y = t.pos.y - q.pos.y, z = t.pos.z - q.pos.z, R = Math.sqrt(x * x + y * y + z * z) + 1;
+        ok = R < 6000 && (x * q.ax[6] + y * q.ax[7] + z * q.ax[8]) / R > (this.lock >= 1 ? 0.9 : 0.94);
+        if (ok) {
+          this._occlT -= dt;
+          if (this._occlT <= 0) { this._occlT = 0.25; this._occl = false; for (let i = 1; i < 10; i++) { const f = i / 10; if (this.world.heightAt(q.pos.x + x * f, q.pos.z + z * f) > q.pos.y + y * f) { this._occl = true; break; } } }
+          ok = !this._occl;
+        }
+      }
+      this.lock = clamp(this.lock + (ok ? dt / this.skill.lockT : -dt * 2), 0, 1);
+    }
+    const l = this.lock >= 1; if (l !== this._locked) { this._locked = l; this._emit('lock', l); }
+  }
+
+  /** Hand out attack slots so only a few bandits press at once, and pull stragglers back into the fight. */
+  _assign(dt) {
+    this._tokT -= dt; if (this._tokT > 0) return; this._tokT = 0.5;
+    const q = this.player, S = this.skill; let left = S.tokens;
+    let wing = null; for (const p of this.planes) { if (p.team === 0 && p !== q && p.alive && !p.civil) wing = p; if (p.team === 1) p.ai.token = p.ai.token && p.alive && q.alive && p.ai.mode !== 'extend'; if (p.ai.token) left--; }
+    while (left > 0) {
+      let best = null, bd = 1e18;
+      for (const p of this.planes) if (p.team === 1 && p.alive && p.kind === 'bandit' && p.hostile && !p.ai.token && p.ai.mode !== 'extend') { const d = p.pos.distanceToSquared(q.pos); if (d < bd) { bd = d; best = p; } }
+      if (!best || !q.alive) break; best.ai.token = true; left--;
+    }
+    for (const p of this.planes) {
+      if (p.civil || p === q || !p.alive || p.kind === 'bear') continue;
+      const a = p.ai;
+      if (p.team === 1) {
+        a.target = a.token || !wing ? (q.alive ? q : wing) : wing;
+        if (this.mode === 'dogfight' && q.alive) { a.far = p.pos.distanceToSquared(q.pos) > 13000 * 13000 ? a.far + 0.5 : 0; if (a.far > 6) { this._placeFighter(p, q.heading + (Math.random() - 0.5) * 1.4, 7000); } }
+      } else {
+        let bt = null, bd = 1e18; for (const e of this.planes) if (e.team === 1 && e.alive && e.hostile) { const d = e.pos.distanceToSquared(p.pos) * (e === this.target ? 2 : 1); if (d < bd) { bd = d; bt = e; } }
+        a.target = bt;
+      }
+    }
+  }
+
+  _rearm(dt) {
+    const q = this.player; if (!q.alive || !q.P.missiles) return;
+    if (q.missiles < q.P.missiles) { q.mslT += dt; if (q.mslT > 12) { q.mslT = 0; q.missiles++; } } else q.mslT = 0;
+    if (q.ammo <= 0) { q.gunEmptyT += dt; if (q.gunEmptyT > 8) { q.gunEmptyT = 0; q.ammo = q.P.ammo; this._emit('message', 'Guns rearmed'); } }
+  }
+
+  _waves(dt) {
+    if (this.mode !== 'dogfight' || !this.player.alive) return;
+    if (this._waveT >= 0) { if (this.player.onGround || this.player.agl < 100) { this._waveT = Math.max(this._waveT, 2); return; } this._waveT -= dt; if (this._waveT < 0) this._startWave(); return; }
+    for (const p of this.planes) if (p.team === 1 && p.alive) return;
+    this._waveT = 5; this.score += this.wave * 50; this._refill(this.player); this._emit('message', 'Wave clear. Rearmed');
+  }
+}
+
+/** Orientation with the nose (-Z) along v and up as close to world up as possible. */
+function aimQuat(q, v) { setHPR(q, Math.atan2(v.x, -v.z), Math.atan2(v.y, Math.sqrt(v.x * v.x + v.z * v.z)), 0); }

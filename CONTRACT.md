@@ -1,0 +1,78 @@
+# Salish Skies: module contract
+
+Static site, no build step. ES modules in `js/`, three.js vendored at `vendor/three.module.min.js` and
+imported as `import * as THREE from 'three'` via an importmap. Must run on phones and desktops (WebGL2),
+low memory: pool everything, no per-frame allocation in hot paths. No network requests except own data files.
+The game is also hosted in a sandboxed iframe: no alert/confirm, no motion sensors, localStorage in try/catch,
+pointer lock / fullscreen / audio only from user gestures and may be refused.
+
+## Conventions
+- World metres: +X east, +Y up, +Z south (north = -Z). y=0 is sea level.
+- Aircraft body frame: nose = -Z, up = +Y, right wing = +X. `quat` is body->world.
+- heading: radians clockwise from north (0 = north/-Z, pi/2 = east/+X). pitch up +, roll right +. Radians everywhere.
+- Rendering is linear HDR; post does atmosphere, bloom, tonemap. Sun radiance about 1 to 20; emissive fx may be 5 to 60.
+- Camera-relative precision: the world is 160 km wide, so GPU buffers hold positions relative to an object/anchor, never raw world floats.
+
+## js/world.js (renderer author) gives sim a `world`
+`heightAt(x,z)` ground metres (0 over sea) · `isWater(x,z)` · `obstacleAt(x,z)` top of building/bridge or ground.
+
+## js/sim.js
+`class Sim { constructor(world); on(type,cb); start(opts); update(dt, controls); planes; player; missiles; flares; bullets; mode; score; wave; target; lock; incoming; time }`
+start opts: `{mode:'free'|'dogfight', aircraft:'jet'|'cessna', spawn:{x,y,z,heading,speed,onGround}, difficulty:'easy'|'normal'|'ace'}`
+Plane: `{id, kind:'jet'|'cessna'|'bandit', team:0|1, name, pos:Vector3, quat, vel, throttle, ab (0..1 smoothed), aoa, slip, g, speed (m/s), mach, agl, heading, pitch, roll, health 0..1, alive, onGround, gear 0..1, flaps 0..1, brake 0..1, stall 0..1, surf:{ail,ele,rud} -1..1, rpm 0..1, ammo, missiles, flares, firing}`
+missiles: `{pos, vel, quat, alive, owner, target, age, burning}`; flares `{pos, vel, alive, age}`; bullets: pooled struct-of-arrays `{n, x,y,z,vx,vy,vz,age,team}` Float32/64Arrays with dead ones compacted out.
+`target` Plane|null; `lock` 0..1 (1 = tone/solid lock); `incoming` missiles array tracking player.
+events: `fire`(plane) `missile`(m) `flare`(f) `hit`(plane,pos,byPlayer) `explode`(pos,size,'air'|'ground'|'water') `impact`(pos,'ground'|'water') `kill`(plane,byPlayer) `playerDown`(cause) `wave`(n) `lock`(bool) `incoming`(bool) `touchdown`(fpm) `message`(text)
+
+## js/input.js
+`class Input { constructor(rootEl, opts); controls; update(dt, sim); setAircraft(kind); setVisible(b); isTouch; settings; on(type,cb) }`
+controls: `{pitch, roll, yaw (-1..1, pitch + = nose up), throttle 0..1, boost, fire, missile, flare, cycleTarget, brake, gear, flaps, trigger edge flags consumed by sim (sets false)}`. throttle above 0.9 = afterburner for the jet.
+ui events: `camera` `pause` `look`(dx,dy) `map` `mute` `hud`
+
+## js/hud.js
+`class Hud { constructor(canvas); resize(w,h,dpr); draw({sim, camera, dt, landmarks, input, units}) }` canvas 2D overlay.
+landmarks: `[{name,x,y,z,kind}]`
+
+## js/audio.js
+`class GameAudio { constructor(); unlock(); setMuted(b); setPaused(b); attach(sim); update(dt, sim, camera, view) }` all sound synthesised with WebAudio.
+
+## js/aircraft.js
+`createJet(opts)`, `createBandit(opts)`, `createCessna(opts)`, `createMissile()` -> `{object:THREE.Group, update(dt, plane, env), dispose()}`; opts `{quality:'low'|'med'|'high'}`. Standard three materials (MeshStandard/Physical), lit by one DirectionalLight + scene.environment from the renderer.
+
+## js/fx.js
+`class Fx { constructor({quality}); scene; attach(sim); update(dt, sim, camera, env); setDepth(texture, near, far, w, h) }`
+fx.scene is drawn AFTER the opaque scene and atmosphere, into an HDR target without a depth buffer, so its materials must depth-test
+themselves in the fragment shader against the opaque pass depth texture (standard perspective 0..1 depth), with soft-particle fade.
+env: `{sunDir:Vector3 (towards sun), sunColor:Color, ambient:Color, fog(dist)->0..1}`
+
+# Headline mission: "Scramble" (the first thing the player does)
+First-person cockpit on YVR runway 26L (heading ~ west, over the sea). The canopy closes, player lights the
+afterburners, takes off, and goes to intercept Russian aircraft entering Canadian airspace from the west coast.
+sim.start: `{mode:'scramble', aircraft:'jet', spawn:{x,y,z,heading,speed:0,onGround:true}, difficulty}`.
+
+## sim.mission (null in other modes)
+`{phase, t (seconds in phase), canopy 0 open..1 closed, objective:string, waypoint:{pos:Vector3,label}|null, bombers:Plane[], escorts:Plane[], result:null|'success'|'failure', reason, stats}`
+Phases:
+1. `canopy` (~6 s): engines spooling at idle, canopy goes 0->1, flight controls respond visually but brakes locked. Radio calls. Any fire/throttle press may skip.
+2. `takeoff`: objective "Light the afterburners"; ends when airborne above 60 m. Gear auto-raises.
+3. `vector`: waypoint tracks bogeys, which start ~38 km out to the W/SW over Vancouver Island's side at ~5500 m inbound for Vancouver: 2 Tu-95 bombers (kind 'bear', team 1, slow, no weapons but tail gun) with 2 Su-35 escorts (kind 'bandit'; 4 on ace, weaker on easy) in formation. Before hostilities they are `hostile:false` (HUD shows yellow "unknown"), and cannot be locked by missiles.
+4. `identify`: within ~4 km of a bomber: "visual ID, Tu-95 Bear", warning given on guard.
+5. `engage`: escorts turn hostile (`hostile:true`, red), weapons free, dogfight. If the player attacks earlier, jump here.
+6. `turnback`: escorts down, so bombers turn west and leave (player may shoot them, no penalty). Then success.
+Failure: player down, or a bomber gets within ~9 km of downtown (x=-20700, z=-32080).
+7. `rtb`: success is already recorded; optional landing at YVR gives a bonus; waypoint is the runway.
+Extra Plane fields: `hostile` bool. Extra events: `radio`({from,text}) lines (callsigns: player "Viper 1", controller "Sidecar", tower "Vancouver Tower"), `phase`(name), `missionEnd`(result).
+
+## js/cockpit.js (aircraft/effects author)
+`createCockpit(kind, {quality}) -> {object, update(dt, plane, {canopy, sim, env}), setLook(yaw,pitch), eye:Vector3, dispose()}` for 'jet' and 'cessna'.
+First-person interior in body frame metres around the pilot eye, rendered by the host in its own late pass (own near plane 0.02 m, cleared depth),
+lit by the same sun light + environment. Jet: instrument panel with 3 MFDs (live canvas textures, redrawn <= 10 Hz: attitude, radar, engines), HUD
+combiner glass and frame, coaming, side consoles, stick and throttle that move, pilot gloves optional, canopy bow with mirrors, transparent canopy
+with faint scratches/reflections, and the canopy hinging closed from behind the pilot's head as `canopy` goes 0->1. Windscreen view must stay open:
+panel below ~ -18 degrees in level view. Also `createBear(opts)` in aircraft.js: Tu-95 (46 m long, 50 m span, 35 deg swept wings, 4 contra-rotating prop nacelles, bare metal, red star).
+
+## HUD additions
+draw() gets `view:'cockpit'|'chase'|...`. In cockpit view keep symbology compact in the central glass area. Radio subtitles at top/bottom centre, objective line,
+waypoint steering cue with range, yellow for non-hostile contacts, result is shown by the host.
+## Audio additions
+Canopy motor whine + clunk/seal (air gets muffled as canopy closes), engine spool-up, radio squelch clicks around `radio` events, optional speechSynthesis off by default.

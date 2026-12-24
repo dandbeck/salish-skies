@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Salish Skies</title>
+<meta name="claude:search" content="Flight simulator and air-combat game set over real Vancouver, Victoria and the Gulf Islands. Fly a fighter with afterburners, guns and missiles, or a Cessna for sightseeing. Opens with a scramble mission from the YVR runway against Russian bombers. Photo-based terrain, volumetric clouds, works on phones and desktops.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0c1a24"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700&family=Saira:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head><body>
+<div id="game"><canvas id="gl"></canvas><canvas id="hud"></canvas></div>
+<div id="veil"><p id="vt">Loading Vancouver</p><div class="bar"><i id="vb"></i></div><p id="vs"></p></div>
+<main id="menu" hidden>
+  <header><h1>Salish Skies</h1><p>Vancouver, Victoria and everything between</p></header>
+  <section id="missions"></section>
+  <section id="opts"></section>
+  <footer><button id="go" class="go"></button><details><summary>Controls</summary><div id="help"></div></details><details><summary>Data credits</summary><p>Imagery: contains modified Copernicus Sentinel data 2019 and 2023; far backdrop EOxCloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016), CC BY 4.0. Roads, buildings, water: © OpenStreetMap contributors and Overture Maps Foundation (ODbL). Building heights: contains information licensed under the Open Government Licence – Vancouver. Elevation: Mapzen terrain tiles (CDEM © Natural Resources Canada, USGS 3DEP, SRTM, GMTED2010, ETOPO1). Engine: three.js (MIT). The combat scenario is fiction.</p></details></footer>
+</main>
+<div id="panel" hidden><div><h2 id="pt"></h2><p id="pp"></p><dl id="pd"></dl><div class="row" id="pb"></div></div></div>
+<script type="module" src="js/main.js"></script>
+</body></html>
