@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { PARAMS, G, clamp, derive, setHPR, stepPilot, stepGround, rotate, airDensity } from './sim-flight.js';
 import { SKILL, makeAi, lookAhead, flyAi, thinkFighter, thinkCivil, gunAi } from './sim-ai.js';
 import { Mission } from './sim-mission.js';
+import { WEAPONS, ORDER, fullStores } from './sim-weapons.js';
+import { Ground } from './sim-ground.js';
 
 const V3 = THREE.Vector3;
 export const BULLET_SPEED = 1050;
@@ -37,7 +39,8 @@ function makePlane() {
     // internals
     P: PARAMS.jet, ax: new Float64Array(9), stick: { p: 0, r: 0, y: 0 }, ai: makeAi(), accX: 0, accY: 0, accZ: 0,
     wx: 0, wy: 0, wr: 0, spool: 0, thrustMul: 1, gLimit: 9, gp: 0, gRoll: 0, gSl: 0, relP: 0, relR: 0, holdG: 0, holdR: 0, airT: 0,
-    groundY: 0, groundT: 0, gearMan: null, flapMan: null, gunAcc: 0, armor: 1, wreckT: 0, lastHit: -99, skillRef: SKILL.normal, gunEmptyT: 0, mslT: 0, role: '',
+    groundY: 0, groundT: 0, gearMan: null, flapMan: null, gunAcc: 0, armor: 1, wreckT: 0, lastHit: -99, skillRef: SKILL.normal, gunEmptyT: 0, mslT: 0, role: '', drone: false, slide: null, slideT: 0, restT: 0,
+    wpn: 'ir', stores: null, hung: undefined, reT: { ir: 0, radar: 0, agm: 0, rkt: 0, truck: 0 }, ripple: 0, ripT: 0, aim: new V3(), aimOk: false, // player weapons, see sim-weapons.js
   };
 }
 
@@ -48,13 +51,13 @@ export class Sim {
     this.score = 0; this.kills = 0; this.wave = 0; this.time = 0; this.target = null; this.lock = 0; this.mission = null;
     this._planePool = []; this._free = [];
     for (let i = 0; i < 14; i++) this._free.push(makePlane());
-    this._mFree = []; for (let i = 0; i < 24; i++) this._mFree.push({ id: 0, pos: new V3(), vel: new V3(), quat: new THREE.Quaternion(), alive: false, owner: null, target: null, decoy: null, age: 0, burning: false, ax: 0, ay: 0, az: 0, gMax: 30 });
+    this._mFree = []; for (let i = 0; i < 60; i++) this._mFree.push({ id: 0, w: WEAPONS.ir, spot: { pos: new V3(), vel: new V3(), alive: true }, free: false, pos: new V3(), vel: new V3(), quat: new THREE.Quaternion(), alive: false, owner: null, target: null, decoy: null, age: 0, burning: false, ax: 0, ay: 0, az: 0, gMax: 30 });
     this._fFree = []; for (let i = 0; i < 48; i++) this._fFree.push({ pos: new V3(), vel: new V3(), alive: false, age: 0 });
     this.bullets = { n: 0, x: new Float64Array(MAX_BULLETS), y: new Float64Array(MAX_BULLETS), z: new Float64Array(MAX_BULLETS), vx: new Float32Array(MAX_BULLETS), vy: new Float32Array(MAX_BULLETS), vz: new Float32Array(MAX_BULLETS), age: new Float32Array(MAX_BULLETS), team: new Uint8Array(MAX_BULLETS) };
     this._bOwner = new Array(MAX_BULLETS).fill(null);
     this._cb = {}; this._ev = []; for (let i = 0; i < 16; i++) this._ev.push(new V3()); this._evI = 0;
     this._lp = new V3(); this._tick = 0; this._locked = false; this._inc = false; this._waveT = -1; this._manualT = 0; this._tokT = 0; this._opts = null; this._occl = false; this._occlT = 0;
-    this.stats = { terrain: 0, shotDown: 0 };
+    this.stats = { terrain: 0, shotDown: 0 }; this.ground = new Ground(this); this.kids = false; this._droneT = 0; this._calls = 0;
     this.player = this._free[0]; derive(this.player);
   }
 
@@ -67,13 +70,15 @@ export class Sim {
     const o = this._opts = { mode: 'free', aircraft: 'jet', difficulty: 'normal', ...opts };
     this.mode = o.mode; this.difficulty = SKILL[o.difficulty] ? o.difficulty : 'normal'; this.skill = SKILL[this.difficulty];
     this.score = 0; this.kills = 0; this.wave = 0; this.time = 0; this._waveT = o.mode === 'dogfight' ? 3 : -1;
-    this._reset();
+    this._reset(); this.kids = o.mode === 'trucks';
     const armed = o.mode !== 'free';
     if (armed && o.aircraft === 'cessna') this._emit('message', 'Combat needs the jet');
     this.player = this._spawn(armed ? 'jet' : o.aircraft === 'cessna' ? 'cessna' : 'jet', 0, 'You', o.spawn || {});
     this.player.throttle = this.player.onGround ? 0 : 0.7;
     this.player.spool = this.player.throttle;
-    this.mission = null;
+    this.mission = null; if (this.player.P.missiles) this._arm(this.player);
+    if (o.mode === 'free' && this.player.P.missiles) { this.ground.startRange(); for (let i = 0; i < 3; i++) this._spawnDrone(i); this._calls = 1; }
+    if (this.kids) { this.player.wpn = 'truck'; this._sync(this.player); this.ground.startTrucks(); }
     if (o.mode === 'free') for (let i = 0; i < 4; i++) this._spawnCivil(i);
     if (o.mode === 'scramble') { this.mission = new Mission(this); this.mission.begin(); }
   }
@@ -86,7 +91,61 @@ export class Sim {
     if (this.mode === 'dogfight') { this.wave = Math.max(0, w - 1); this.score = s; this.kills = k; }
   }
 
+  // ---------------------------------------------------------------- weapons
+  _arm(q) { q.stores = fullStores(); if (!WEAPONS[q.wpn]) q.wpn = 'ir'; q.ripple = 0; for (const k of ORDER) q.reT[k] = 0; this._sync(q); }
+  _sync(q) { q.missiles = q.stores[q.wpn]; q.hung = q.stores.ir + q.stores.radar; }
+  selectWeapon(k) {
+    const q = this.player; if (!q.stores || !WEAPONS[k] || this.kids || q.wpn === k) return;
+    q.wpn = k; this._sync(q); this.lock = 0; this.target = null; this._manualT = 0; this._emit('message', WEAPONS[k].name); this._emit('weapon', k);
+  }
+  /** Fire the selected weapon. A lock helps but is not needed. */
+  _shoot(q) {
+    const w = WEAPONS[q.wpn], M = this.mission; if (this.kids) { q.stores.truck = w.n; this._sync(q); }
+    if (q.onGround || (M && M._hot && !M._hot())) { this._emit('message', 'Weapons hold'); return; }
+    if (q.missiles <= 0) { this._emit('message', 'Missiles rearming'); return; }
+    const t = this.lock >= 1 && this.target && this._lockable(this.target, w) ? this.target : null;
+    if (w.seek === 'spot') { q.stores.truck--; this._sync(q); const o = this.ground.fire(q, this.kids ? this._kidAim(q) : q.aimOk ? q.aim : null); this._emit('truck', o); if (!this.kids) this._emit('message', 'Truck away!'); return; }
+    if (!w.seek) { q.ripple = Math.min(q.missiles, w.salvo); q.ripT = 0; return; }
+    q.stores[q.wpn]--; const m = this._launch(q, t, w); if (!m) { q.stores[q.wpn]++; return; } this._sync(q); m.free = !t;
+    if (w.seek === 'ground' && !t) { if (q.aimOk) { m.spot.pos.copy(q.aim); m.target = m.spot; m.free = false; } else m.free = true; }
+    if (w.call && this.time > this._calls) { this._calls = this.time + 5; this._emit('radio', { from: 'Viper 1', text: w.call }); }
+  }
+  _ripple(q, h) {
+    if (q.ripple <= 0) return; q.ripT -= h; if (q.ripT > 0) return; q.ripT = 0.08; q.ripple--; if (q.wpn !== 'rkt' || q.stores.rkt <= 0) { q.ripple = 0; return; }
+    q.stores.rkt--; const m = this._launch(q, null, WEAPONS.rkt); this._sync(q); if (!m) return; const a = q.ax, V = q.speed + 70, e = () => (Math.random() - 0.5) * 0.012, x = e(), y = e(); m.free = true;
+    m.vel.set((a[6] + a[0] * x + a[3] * y) * V, (a[7] + a[1] * x + a[4] * y) * V, (a[8] + a[2] * x + a[5] * y) * V);
+  }
+  _lockable(t, w) { return w.seek === 'ground' ? !!t.ground : w.seek === 'air' ? !t.ground : false; }
+  /** Where the nose points on the surface, out to the weapon's reach. */
+  _sight(q) {
+    const w = WEAPONS[q.wpn], a = q.ax, W = this.world; q.aimOk = false; if (w.seek === 'air' || q.onGround) return; let t0 = 0;
+    for (let t = 60; t < w.range; t += 25 + t * 0.03) {
+      if (q.pos.y + a[7] * t < W.obstacleAt(q.pos.x + a[6] * t, q.pos.z + a[8] * t)) { let lo = t0, hi = t; for (let i = 0; i < 6; i++) { const m = (lo + hi) / 2; if (q.pos.y + a[7] * m < W.obstacleAt(q.pos.x + a[6] * m, q.pos.z + a[8] * m)) hi = m; else lo = m; } q.aim.set(q.pos.x + a[6] * hi, q.pos.y + a[7] * hi, q.pos.z + a[8] * hi); q.aimOk = true; return; }
+      t0 = t;
+    }
+    if (!w.seek) q.aim.set(q.pos.x + a[6] * 2500, q.pos.y + a[7] * 2500, q.pos.z + a[8] * 2500);
+  }
+  /** Kids' mode: the truck roughly ahead, else a spot on the ground in front. */
+  _kidAim(q) {
+    let best = null, bs = 1e9; const fx = Math.sin(q.heading), fz = -Math.cos(q.heading);
+    for (const o of this.ground.items) { if (o.shot || !o.alive || o.state !== 'drive') continue; const x = o.pos.x - q.pos.x, z = o.pos.z - q.pos.z, R = Math.hypot(x, z), c = (x * fx + z * fz) / R; if (c < -0.1 || R > 3200) continue; const s = R * (2.2 - c); if (s < bs) { bs = s; best = o; } }
+    if (best) { const T = Math.max(1.1, best.pos.distanceTo(q.pos) / Math.max(230, q.speed + 90)) + 0.6; return this._lp.set(best.pos.x + best.vel.x * T, best.pos.y, best.pos.z + best.vel.z * T); }
+    const d = 900, x = q.pos.x + fx * d, z = q.pos.z + fz * d; return this._lp.set(x, this.world.heightAt(x, z), z);
+  }
+
+  _spawnDrone(i) {
+    const q = this.player, b = q.heading + (i - 1) * 0.7 + (Math.random() - 0.5) * 0.4, r = 3000 + Math.random() * 2500, x = q.pos.x + Math.sin(b) * r, z = q.pos.z - Math.cos(b) * r;
+    const p = this._spawn('bandit', 1, 'Target drone', { x, z, y: Math.max(this._maxGround(x, z, 1500) + 500, clamp(q.pos.y + 100, 700, 3500)), heading: Math.random() * 6.28, speed: 150 }); p.drone = true; p.ammo = p.missiles = p.flares = 0; p.armor = 8; return p;
+  }
+  /** Free flight: replace drones that were shot down. */
+  _range(dt) {
+    if (this.mode !== 'free' || !this.player.stores || !this.player.alive) return;
+    if (this._calls === 1 && !this.player.onGround && this.time > 4) { this._calls = 0; this._emit('radio', { from: 'Sidecar', text: 'Viper 1, range is hot. Drones and barges are yours.' }); }
+    let n = 0; for (const p of this.planes) if (p.drone && p.alive) n++; if (n >= 3) { this._droneT = 7; return; } this._droneT -= dt; if (this._droneT < 0) { this._droneT = 7; this._spawnDrone(1); }
+  }
+
   _reset() {
+    this.ground.reset();
     while (this.planes.length) this._free.push(this.planes.pop());
     while (this.missiles.length) { const m = this.missiles.pop(); m.alive = false; this._mFree.push(m); }
     while (this.flares.length) { const f = this.flares.pop(); f.alive = false; this._fFree.push(f); }
@@ -97,7 +156,7 @@ export class Sim {
 
   _spawn(kind, team, name, s) {
     const p = this._free.pop() || makePlane(), P = PARAMS[kind], w = this.world;
-    p.id = planeId++; p.kind = kind; p.team = team; p.name = name; p.P = P; p.civil = false; p.hostile = team === 1; p.role = '';
+    p.id = planeId++; p.kind = kind; p.team = team; p.name = name; p.P = P; p.civil = false; p.hostile = team === 1; p.role = ''; p.drone = false; p.slide = null; p.stores = null; p.hung = undefined; p.aimOk = false; p.ripple = 0;
     const gy = w.heightAt(s.x || 0, s.z || 0), ground = !!s.onGround;
     p.pos.set(s.x || 0, ground ? gy + P.gearH : Math.max(s.y ?? 1500, gy + 150), s.z || 0);
     p.heading = s.heading || 0;
@@ -156,7 +215,7 @@ export class Sim {
     const y = Math.max(this._maxGround(x, z, 2200) + 500, clamp(q.pos.y + (Math.random() - 0.4) * 700, 900, 6000)), h = bearing + Math.PI, sp = 225;
     p.pos.set(x, y, z); p.heading = h; setHPR(p.quat, h, 0, 0); p.vel.set(Math.sin(h) * sp, 0, -Math.cos(h) * sp); p.wx = p.wy = p.wr = 0; p.ai.far = 0; p.groundT = 0; derive(p);
   }
-  _refill(p) { p.ammo = p.P.ammo; p.missiles = p.P.missiles; p.flares = p.P.flares; p.gunEmptyT = 0; }
+  _refill(p) { if (p.stores) this._arm(p); p.ammo = p.P.ammo; if (!p.stores) p.missiles = p.P.missiles; p.flares = p.P.flares; p.gunEmptyT = 0; }
 
   // ---------------------------------------------------------------- main step
   update(dt, controls) {
@@ -164,21 +223,22 @@ export class Sim {
     dt = Math.min(dt, 0.1); this.time += dt; this._tick++;
     const c = controls || {}, q = this.player;
     if (this.mission) this.mission.preStep(dt, c);
-    if (q.alive) this._edges(c);
+    if (q.alive && !q.slide) this._edges(c);
     // Substeps divide the frame exactly (<= 1/120 s player, <= 1/60 s everything else): no accumulator jitter.
     const n = Math.ceil(dt * 120 - 1e-6), m = Math.ceil(dt * 60 - 1e-6), h = dt / n, H = dt / m;
-    for (let i = 0; i < n && q.alive; i++) this._stepPlayer(h, c);
+    for (let i = 0; i < n && (q.alive || q.slide); i++) this._stepPlayer(h, c);
     this._assign(dt);
     for (let i = 0; i < m; i++) {
       for (let j = this.planes.length - 1; j >= 0; j--) {
         const p = this.planes[j];
         if (p.wreck) this._stepWreck(p, H); else if (p !== q && p.alive) this._stepAi(p, H);
       }
-      if (q.alive) this._playerGun(H, c);
+      if (q.alive && !q.slide) { this._playerGun(H, c); if (q.stores) this._ripple(q, H); }
+      this.ground.step(H);
       this._stepMissiles(H); this._stepFlares(H); this._stepBullets(H);
     }
     for (let j = this.planes.length - 1; j >= 0; j--) { const p = this.planes[j]; if (p !== q && !p.alive && !p.wreck) this._remove(j); }
-    this._targeting(dt, c); this._collide(); this._rearm(dt); this._waves(dt);
+    this._targeting(dt, c); this._collide(); this._rearm(dt); this._waves(dt); this._range(dt);
     if (this.mission) this.mission.update(dt);
   }
   _remove(j) {
@@ -195,13 +255,29 @@ export class Sim {
     if (c.flare) { c.flare = false; if (q.flares > 0) { this._dropFlare(q); this._dropFlare(q); } }
     if (c.missile) {
       c.missile = false;
-      if (q.P.missiles) {
-        if (q.missiles <= 0) this._emit('message', 'Missiles rearming');
-        else if (this.lock >= 1 && this.target) { this._launch(q, this.target); }
-        else this._emit('message', this.target && !this.target.hostile ? 'Weapons hold' : 'No lock');
-      }
+      if (q.stores) this._shoot(q);
     }
+    if (c.weapon) { const k = c.weapon; c.weapon = 0; if (q.stores) this.selectWeapon(k === 'next' ? ORDER[(ORDER.indexOf(q.wpn) + 1) % ORDER.length] : ORDER[k - 1]); }
     if (c.cycleTarget) { c.cycleTarget = false; this._cycle(); }
+  }
+
+  /** Slow, shallow contact that the landing gear cannot take: the aircraft slides on its belly instead of exploding. */
+  _canBelly(p, sink, slope = 0) { return Math.hypot(p.vel.x, p.vel.z) < (p.P.afterburner ? 125 : 60) && sink < 11 && Math.abs(p.roll) < 0.8 && p.pitch > -0.3 && p.pitch < 0.75 && Math.abs(slope) < 0.22; }
+  _belly(p, kind, sink) {
+    p.slide = kind; p.slideT = p.restT = 0; p.onGround = false; p.firing = false; p.ripple = 0; p.lost = false; p.hopV = Math.min(5, sink * 0.35 + 1.2); p.yawV = (p.roll || (Math.random() - 0.5) * 0.3) * 0.5; p.health = Math.max(0.15, p.health - 0.4 - sink * 0.02);
+    this._emit('belly', p, kind, sink);
+  }
+  _stepSlide(p, h) {
+    const W = this.world, P = p.P; p.slideT += h; p.throttle = 0; p.spool = Math.max(0, p.spool - h * 0.5); p.ab = 0; p.rpm = Math.max(0, p.rpm - h * 0.25); p.gear = Math.max(0, p.gear - h); p.brake = 0; p.stall = 0; p.g = 1; p.aoa = 0;
+    let V = Math.hypot(p.vel.x, p.vel.z); const g = W.heightAt(p.pos.x, p.pos.z), wet = g < 0.8 && W.isWater(p.pos.x, p.pos.z); if (wet !== (p.slide === 'water')) { p.slide = wet ? 'water' : 'ground'; }
+    const o = W.obstacleAt(p.pos.x, p.pos.z); if (o > g + 5 && V > 6) { p.slide = null; this._crash(p, 'building'); return; }
+    const dx = V > 0.5 ? p.vel.x / V : 0, dz = V > 0.5 ? p.vel.z / V : 0, up = (W.heightAt(p.pos.x + dx * 9, p.pos.z + dz * 9) - g) / 9; if (up > 0.5 && V > 22) { p.slide = null; this._crash(p, 'terrain'); return; }
+    // a couple of skips, then it settles
+    const rest = (wet ? 0 : g) + (wet ? P.bellyH * 0.45 : P.bellyH * 0.85); p.hopV -= G * h; let y = p.pos.y + p.hopV * h; const down = y <= rest; if (down) { y = wet ? Math.max(rest, p.pos.y - 3 * h) : rest; if (p.hopV < -2 && V > 40) { this._emit('scrape', p, p.slide, 2.2); p.hopV *= -0.4; } else p.hopV = 0; }
+    const dec = down ? (wet ? 7 + V * V * 0.0016 : 6.5 + G * up) : 1.5; V = Math.max(0, V - dec * h); p.vel.set(dx * V, p.hopV, dz * V); p.pos.x += p.vel.x * h; p.pos.z += p.vel.z * h; p.pos.y = y; p.speed = V; p.mach = V / 340; p.groundY = g; p.agl = p.pos.y - g;
+    p.yawV *= Math.exp(-h * 0.5); const k = clamp(V / 40, 0, 1), hd = p.heading + p.yawV * k * h * 1.4, t = 1 - Math.exp(-h * 3), bob = wet ? Math.sin(this.time * 1.1) * 0.02 * (1 - k) : 0; setHPR(p.quat, hd, p.pitch + ((down ? 0.03 : 0.06) + (wet ? 0 : Math.atan(up)) + bob - p.pitch) * t, p.roll + (bob * 1.5 - p.roll) * t); derive(p);
+    p.scr = (p.scr || 0) - h; if (down && V > 3 && p.scr <= 0) { p.scr = 0.05; this._emit('scrape', p, p.slide, V / 60); }
+    if (V < 1.5) { p.vel.set(0, 0, 0); p.restT += h; if (wet) p.pos.y -= Math.min(p.restT, 6) * 0.03 * h; if (p.restT > 1.6 && !p.lost) { p.lost = true; p.alive = false; p.speed = 0; this._playerDown(p.slide === 'water' ? 'ditched' : 'belly'); } }
   }
 
   _stepPlayer(h, c) {
@@ -209,6 +285,8 @@ export class Sim {
     let pitch = clamp(c.pitch || 0, -1, 1), roll = clamp(c.roll || 0, -1, 1), yaw = clamp(c.yaw || 0, -1, 1), brake = !!c.brake;
     q.throttle = c.boost ? 1 : clamp(c.throttle ?? q.throttle, 0, 1);
     if (this.mission && this.mission.locked) { q.throttle = Math.min(q.throttle, 0.05); brake = true; }
+    if (q.slide) { this._stepSlide(q, h); return; }
+    if (this.kids && !q.onGround) { const k = this._kidFly(q, pitch, roll); pitch = k.p; roll = k.r; yaw = 0; }
     q.brake += ((brake ? 1 : 0) - q.brake) * Math.min(1, h * 5);
     if (!P.afterburner && !q.onGround) q.brake = 0;
     // gear and flaps
@@ -225,7 +303,7 @@ export class Sim {
 
     if (q.onGround) {
       const cause = stepGround(q, h, this.world, pitch, roll, yaw, brake || (this.mission && this.mission.locked));
-      if (cause) { this._crash(q, cause); return; }
+      if (cause) { const V = Math.hypot(q.vel.x, q.vel.z); if (V < 125 && cause === 'water' || V < 45) this._belly(q, cause === 'water' ? 'water' : 'ground', 1); else this._crash(q, cause); return; }
       q.groundY = this.world.heightAt(q.pos.x, q.pos.z);
       if (q.speed > 8 && this.world.obstacleAt(q.pos.x, q.pos.z) > q.groundY + 4 + P.gearH) this._crash(q, 'building');
       return;
@@ -233,6 +311,15 @@ export class Sim {
     q.airT += h;
     stepPilot(q, h, pitch, roll, yaw);
     this._terrain(q, h, true);
+  }
+
+  /** Kids' mode: the stick only suggests. Banks gently, levels itself, keeps a safe height and an easy speed. */
+  _kidFly(q, pitch, roll) {
+    const o = this._kid || (this._kid = { p: 0, r: 0 }), V = Math.max(60, q.speed), W = this.world; let g = q.pos.y - q.agl;
+    for (let i = 1; i < 7; i++) { const d = V * i * 1.1; g = Math.max(g, W.obstacleAt(q.pos.x + q.vel.x / V * d, q.pos.z + q.vel.z / V * d) - (i > 3 ? 40 : 0)); }
+    const h = q.pos.y - g, want = clamp(pitch * 0.4 + clamp((125 - h) / 260, -0.12, 0.6) * (pitch < 0 && h > 105 ? 0.2 : 1), h < 95 ? 0.08 : -0.3, h > 900 ? 0 : 0.45), fp = Math.asin(clamp(q.vel.y / V, -1, 1));
+    o.r = clamp((roll * 0.95 - q.roll) * 2.2, -1, 1); o.p = clamp((want - fp) * 2.4 + (1 / Math.max(0.5, Math.cos(q.roll)) - 1) * 0.3 + (Math.abs(roll) > 0.1 ? 0.16 : 0), -0.5, 1);
+    q.throttle = clamp((108 - q.speed) / 25 + 0.4, 0.1, 1); return o;
   }
 
   /** Ground / water / building contact while airborne. */
@@ -252,13 +339,13 @@ export class Sim {
     }
     const legs = p.gear > 0.3 ? P.gearH : P.bellyH;
     if (p.agl > legs) return;
-    if (this.world.isWater(p.pos.x, p.pos.z) && p.groundY < 0.8) { this._crash(p, 'water'); return; }
+    if (this.world.isWater(p.pos.x, p.pos.z) && p.groundY < 0.8) { if (pilot && !this.kids && this._canBelly(p, -p.vel.y)) this._belly(p, 'water', -p.vel.y); else this._crash(p, 'water'); return; }
     if (!pilot) { this._crash(p, 'terrain'); return; }
     const V = Math.max(1, Math.hypot(p.vel.x, p.vel.z)), fx = p.vel.x / V, fz = p.vel.z / V, d = 6;
     const sF = (this.world.heightAt(p.pos.x + fx * d, p.pos.z + fz * d) - this.world.heightAt(p.pos.x - fx * d, p.pos.z - fz * d)) / (2 * d);
     const sink = sF * V - p.vel.y;
     if (sink < 0) return;
-    if (p.gear <= 0.3 || sink > P.sinkMax || Math.abs(p.roll) > 0.6 || p.pitch < -0.2 || p.pitch > 0.42 || Math.abs(sF) > 0.25 || Math.abs(p.slip) > 0.6) { this._crash(p, 'terrain'); return; }
+    if (p.gear <= 0.3 || sink > P.sinkMax || Math.abs(p.roll) > 0.6 || p.pitch < -0.2 || p.pitch > 0.42 || Math.abs(sF) > 0.25 || Math.abs(p.slip) > 0.6) { if (!this.kids && this._canBelly(p, sink, sF)) this._belly(p, 'ground', sink); else this._crash(p, 'terrain'); return; }
     p.onGround = true; p.gSl = Math.atan(sF); p.gp = clamp(p.pitch - p.gSl, 0, 0.3); p.gRoll = p.roll; p.pos.y = p.groundY + P.gearH; p.wr = 0;
     if (p.airT > 1) this._emit('touchdown', sink * 196.85);
   }
@@ -268,18 +355,18 @@ export class Sim {
     a.think -= h;
     if (a.think <= 0) {
       const dt = p.civil ? 0.3 : bear ? 0.25 : 0.1; a.think += dt; if (a.think < 0) a.think = dt;
-      if (p.civil) thinkCivil(this, p);
+      if (p.civil || p.drone) thinkCivil(this, p);
       else if (this.mission && this.mission.think(p, dt)) { /* mission script flew it */ }
       else thinkFighter(this, p, dt);
-      lookAhead(this.world, p, p.civil ? 200 : bear ? 500 : 200);
+      lookAhead(this.world, p, p.civil || p.drone ? 200 : bear ? 500 : 200);
     }
-    if (p.civil && p.pos.distanceToSquared(this.player.pos) > 16000 * 16000) {
+    if ((p.civil || p.drone) && p.pos.distanceToSquared(this.player.pos) > 16000 * 16000) {
       const b = this.player.heading + (Math.random() - 0.5) * 2, r = 6000, x = this.player.pos.x + Math.sin(b) * r, z = this.player.pos.z - Math.cos(b) * r;
       p.pos.set(x, Math.max(this._maxGround(x, z, 1500) + 400, 600), z); p.groundT = 0; a.wT = 0;
     }
     const S = p.team === 1 ? this.skill : p.skillRef;
-    flyAi(p, h, a.g, p.civil ? 0.5 : bear ? p.P.pMax : S.roll);
-    if (!p.civil && !bear) gunAi(this, p, h);
+    flyAi(p, h, a.g, p.civil || p.drone ? 0.5 : bear ? p.P.pMax : S.roll);
+    if (!p.civil && !bear && !p.drone) gunAi(this, p, h);
     this._terrain(p, h, false);
   }
 
@@ -298,6 +385,7 @@ export class Sim {
   // ---------------------------------------------------------------- damage
   _crash(p, cause) {
     if (!p.alive) return;
+    if (this.kids && p === this.player) { p.pos.y = this.world.obstacleAt(p.pos.x, p.pos.z) + 45; p.vel.y = Math.max(p.vel.y, 12); p.onGround = false; return; }   // boing
     p.alive = false; p.wreck = false; p.health = 0; p.firing = false; p.throttle = 0; p.ab = 0;
     this._emit('explode', this._v(p.pos.x, Math.max(p.pos.y, p.groundY), p.pos.z), 1.5, cause === 'water' ? 'water' : 'ground');
     p.vel.set(0, 0, 0); p.speed = 0;
@@ -314,7 +402,7 @@ export class Sim {
     if (this.mission) this.mission.onKill(p, byPlayer);
   }
   _damage(p, amt, x, y, z, owner) {
-    if (!p.alive) return;
+    if (!p.alive || p.slide) return;
     const by = owner === this.player; p.health -= amt; if (by) p.lastHit = this.time;
     this._emit('hit', p, this._v(x, y, z), by);
     if (by && this.mission) this.mission.onAttack(p);
@@ -324,7 +412,7 @@ export class Sim {
     if (p === this.player) this._playerDown('shot'); else { this.stats.shotDown++; this._killed(p, by || this.time - p.lastHit < 6); }
   }
   _collide() {
-    const q = this.player; if (!q.alive || q.onGround) return;
+    const q = this.player; if (!q.alive || q.onGround || q.slide) return;
     for (const p of this.planes) {
       if (p === q || !p.alive) continue;
       const r = p.kind === 'bear' ? 20 : 8;
@@ -337,6 +425,7 @@ export class Sim {
 
   _playerGun(h, c) {
     const q = this.player; q.firing = false;
+    if (this.kids) { this._kidT = (this._kidT || 0) - h; if (c.fire && this._kidT <= 0) { this._kidT = 0.7; q.stores.truck = 9; this._sync(q); this._shoot(q); } return; }
     if (!q.P.gunRate || !c.fire || q.onGround || q.ammo <= 0 || (this.mission && this.mission.locked)) return;
     q.firing = true;
     // slight aim assist: any enemy whose lead point is inside a small cone bends the rounds to it
@@ -398,6 +487,7 @@ export class Sim {
           this._damage(p, dmg, p.pos.x + cx * 0.4, p.pos.y + cy * 0.4, p.pos.z + cz * 0.4, own); hit = true; break;
         }
       }
+      if (!hit && team === 0 && this.ground.items.length) { const o = this.ground.sweep(x0, y0, z0, b.x[i], b.y[i], b.z[i], 0); if (o) { this.ground.hit(o, 1 / 25, own === this.player, b.vx[i], b.vz[i]); hit = true; } }
       if (hit) { this._killBullet(i); continue; }
       if (b.y[i] < 3500 && (i + this._bt) % 3 === 0) {
         const g = w.obstacleAt(b.x[i], b.z[i]);
@@ -413,11 +503,11 @@ export class Sim {
     let n = 0; for (const m of this.missiles) if (m.target === t) n++;
     return n < this.skill.maxAir;
   }
-  _launch(p, t) {
+  _launch(p, t, w = WEAPONS.ir) {
     const m = this._mFree.pop(); if (!m) return null;
-    p.missiles--; m.id = missileId++; m.alive = true; m.owner = p; m.target = t; m.decoy = null; m.age = 0; m.burning = true; m.ax = m.ay = m.az = 0;
-    m.gMax = p === this.player ? 30 : p.team === 0 ? 24 : this.skill.missileG;
-    const s = p.missiles & 1 ? 1 : -1, a = p.ax;
+    if (!p.stores) p.missiles--; m.w = w; m.free = false; m.id = missileId++; m.alive = true; m.owner = p; m.target = t; m.decoy = null; m.age = 0; m.burning = true; m.ax = m.ay = m.az = 0;
+    m.gMax = p === this.player ? w.g : p.team === 0 ? 24 : this.skill.missileG;
+    const s = m.id & 1 ? 1 : -1, a = p.ax;
     m.pos.set(p.pos.x + a[0] * 3.5 * s - a[3], p.pos.y + a[1] * 3.5 * s - a[4], p.pos.z + a[2] * 3.5 * s - a[5]);
     m.vel.set(p.vel.x + a[6] * 25 - a[3] * 4, p.vel.y + a[7] * 25 - a[4] * 4, p.vel.z + a[8] * 25 - a[5] * 4); m.quat.copy(p.quat);
     this.missiles.push(m); if (p === this.player && this.mission) this.mission.stats.missilesFired++;
@@ -431,7 +521,7 @@ export class Sim {
     let pr = p === this.player ? this.skill.playerFlare : p.team === 0 ? 0.5 : 0.35 + 0.15 * p.ai.skill;
     if (p === this.player) pr = 1 - Math.sqrt(1 - pr); // two per press
     if (p.ab > 0.5) pr *= 0.7;
-    for (const m of this.missiles) if (m.target === p && m.pos.distanceToSquared(p.pos) < 3500 * 3500 && Math.random() < pr) { m.target = null; m.decoy = f; }
+    for (const m of this.missiles) if (m.target === p && m.pos.distanceToSquared(p.pos) < 3500 * 3500 && Math.random() < pr * m.w.flare) { m.target = null; m.decoy = f; }
   }
   _stepFlares(h) {
     for (let i = this.flares.length - 1; i >= 0; i--) {
@@ -442,15 +532,17 @@ export class Sim {
   }
   _stepMissiles(h) {
     for (let i = this.missiles.length - 1; i >= 0; i--) {
-      const m = this.missiles[i], v = m.vel; m.age += h; m.burning = m.age < 4;
+      const m = this.missiles[i], v = m.vel; m.age += h; const w = m.w; m.burning = m.age < w.burn;
       if (m.decoy && !m.decoy.alive) m.decoy = null;
       if (m.target && !m.target.alive) m.target = null;
+      if (m.free && w.seek === 'air' && !m.target && m.age > 0.5) this._acquire(m);
       const t = m.target, T = t || m.decoy, V = Math.max(1, v.length()), ux = v.x / V, uy = v.y / V, uz = v.z / V;
       let cx = 0, cy = 0, cz = 0;
+      if (!T && m.free) cy = G;                                   // no lock: hold the launch direction
       if (T && m.age > 0.3) {
         const rx = T.pos.x - m.pos.x, ry = T.pos.y - m.pos.y, rz = T.pos.z - m.pos.z, R2 = rx * rx + ry * ry + rz * rz + 1, R = Math.sqrt(R2);
         const cosL = (rx * ux + ry * uy + rz * uz) / R;
-        if (cosL < 0.42 && m.age > 0.7) { m.target = null; m.decoy = null; }
+        if (cosL < (w.seek === 'ground' ? -0.2 : 0.42) && m.age > 0.7) { m.target = null; m.decoy = null; }
         else {
           const wx = T.vel.x - v.x, wy = T.vel.y - v.y, wz = T.vel.z - v.z;
           const ox = (ry * wz - rz * wy) / R2, oy = (rz * wx - rx * wz) / R2, oz = (rx * wy - ry * wx) / R2;
@@ -461,14 +553,14 @@ export class Sim {
           const lim = m.gMax * G * clamp(V / 420, 0.25, 1), c = Math.sqrt(cx * cx + cy * cy + cz * cz);
           if (c > lim) { const s = lim / c; cx *= s; cy *= s; cz *= s; }
           // a hard beaming turn can break the seeker's hold
-          if (t && t.g > (t.P.gMax > 5 ? 5 : 9) && R < 2600) {
+          if (t && t.P && t.g > (t.P.gMax > 5 ? 5 : 9) && R < 2600) {
             const asp = Math.abs(rx * t.ax[6] + ry * t.ax[7] + rz * t.ax[8]) / R;
-            if (asp < 0.45 && Math.random() < h * (t === this.player ? 0.55 : 0.12)) m.target = null;
+            if (asp < 0.45 && Math.random() < h * (t === this.player ? 0.55 : w === WEAPONS.radar ? 0.05 : 0.12)) m.target = null;
           }
         }
       }
       const kl = 1 - Math.exp(-h / 0.1); m.ax += (cx - m.ax) * kl; m.ay += (cy - m.ay) * kl; m.az += (cz - m.az) * kl;
-      const acc = (m.burning ? 210 : 0) - 9e-5 * V * V * airDensity(m.pos.y) / 1.225 - (m.ax * m.ax + m.ay * m.ay + m.az * m.az) * 0.00035;
+      const acc = (m.burning ? w.acc : 0) - 9e-5 * V * V * airDensity(m.pos.y) / 1.225 - (m.ax * m.ax + m.ay * m.ay + m.az * m.az) * 0.00035;
       const x0 = m.pos.x, y0 = m.pos.y, z0 = m.pos.z;
       v.x += (ux * acc + m.ax) * h; v.y += (uy * acc + m.ay - G) * h; v.z += (uz * acc + m.az) * h;
       m.pos.x += v.x * h; m.pos.y += v.y * h; m.pos.z += v.z * h;
@@ -479,19 +571,20 @@ export class Sim {
         if (!p.alive || p.team === m.owner.team || p.civil || !p.hostile && p !== t && p.team === 1) continue;
         const vx = m.pos.x - x0 - p.vel.x * h, vy = m.pos.y - y0 - p.vel.y * h, vz = m.pos.z - z0 - p.vel.z * h;
         const rx = x0 - p.pos.x + p.vel.x * h, ry = y0 - p.pos.y + p.vel.y * h, rz = z0 - p.pos.z + p.vel.z * h;
-        const s = clamp(-(rx * vx + ry * vy + rz * vz) / (vx * vx + vy * vy + vz * vz + 1e-9), 0, 1), R = p === this.player ? 10 : p.kind === 'bear' ? 24 : 13;
+        const s = clamp(-(rx * vx + ry * vy + rz * vz) / (vx * vx + vy * vy + vz * vz + 1e-9), 0, 1), R = p === this.player ? 10 : p.kind === 'bear' ? 24 : w.fuze;
         const dx = rx + vx * s, dy = ry + vy * s, dz = rz + vz * s;
         if (dx * dx + dy * dy + dz * dz < R * R && (s < 1 || dx * dx + dy * dy + dz * dz < 9)) {
           const x = p.pos.x + dx, y = p.pos.y + dy, z = p.pos.z + dz; boom = true;
-          this._emit('explode', this._v(x, y, z), 0.7, 'air');
-          this._damage(p, p === this.player ? this.skill.mDmg : p.kind === 'bear' ? 0.55 : p.team === 0 ? 0.5 : 1.1, x, y, z, m.owner); break;
+          this._emit('explode', this._v(x, y, z), w.boom, 'air');
+          this._damage(p, p === this.player ? this.skill.mDmg : p.kind === 'bear' ? w.bear : p.team === 0 ? 0.5 : w.air, x, y, z, m.owner); break;
         }
       }
+      if (!boom && m.owner.team === 0 && this.ground.items.length && m.age > 0.3 && this.ground.sweep(x0, y0, z0, m.pos.x, m.pos.y, m.pos.z, 3)) { boom = true; this._emit('explode', this._v(m.pos.x, m.pos.y, m.pos.z), w.boom, 'ground'); this.ground.blast(m.pos.x, m.pos.y, m.pos.z, w.blast, w.seek ? 1.5 : 0.4, m.owner === this.player, v.x, v.z); }
       if (!boom && m.pos.y < 3500) {
         const g = this.world.obstacleAt(m.pos.x, m.pos.z);
-        if (m.pos.y < g) { boom = true; this._emit('explode', this._v(m.pos.x, g, m.pos.z), 0.7, g < 0.8 && this.world.isWater(m.pos.x, m.pos.z) ? 'water' : 'ground'); }
+        if (m.pos.y < g) { boom = true; this._emit('explode', this._v(m.pos.x, g, m.pos.z), w.boom, g < 0.8 && this.world.isWater(m.pos.x, m.pos.z) ? 'water' : 'ground'); if (m.owner.team === 0) this.ground.blast(m.pos.x, g, m.pos.z, w.blast, w.seek ? 1.5 : 0.4, m.owner === this.player, v.x, v.z); }
       }
-      if (!boom && (m.age > 16 || (m.age > 5 && !m.target && !m.decoy && V < 260))) { boom = true; this._emit('explode', this._v(m.pos.x, m.pos.y, m.pos.z), 0.4, 'air'); }
+      if (!boom && (m.age > w.life || (m.age > 5 && !m.target && !m.decoy && V < w.vmin))) { boom = true; this._emit('explode', this._v(m.pos.x, m.pos.y, m.pos.z), 0.4, 'air'); }
       if (boom) { m.alive = false; m.target = null; m.decoy = null; this.missiles.splice(i, 1); this._mFree.push(m); }
     }
     const inc = this.incoming; inc.length = 0;
@@ -500,6 +593,18 @@ export class Sim {
   }
 
   // ---------------------------------------------------------------- targeting
+  /** A missile fired without a lock takes the first hostile aircraft its seeker sees ahead. */
+  _acquire(m) {
+    const v = m.vel, V = v.length() || 1; let bc = 0.93;
+    for (const p of this.planes) { if (!p.alive || !p.hostile || p.team === m.owner.team) continue; const x = p.pos.x - m.pos.x, y = p.pos.y - m.pos.y, z = p.pos.z - m.pos.z, R = Math.hypot(x, y, z); if (R > m.w.range * 0.8) continue; const c = (x * v.x + y * v.y + z * v.z) / (R * V); if (c > bc) { bc = c; m.target = p; } }
+    if (m.target) m.free = false;
+  }
+  /** What the sensors show for the selected weapon: surface targets for the Maverick, otherwise aircraft. */
+  _foes() {
+    const l = this._fl || (this._fl = []), w = WEAPONS[this.player.wpn] || WEAPONS.ir; l.length = 0; const surf = this.kids || w.seek === 'ground' || w.seek === 'spot';
+    if (surf) for (const o of this.ground.items) if (o.alive && !o.shot) l.push(o);
+    if (!l.length && !this.kids) for (const p of this.planes) if (p.team === 1 && p.alive) l.push(p); return l;
+  }
   _score(p) {
     const q = this.player, x = p.pos.x - q.pos.x, y = p.pos.y - q.pos.y, z = p.pos.z - q.pos.z, R = Math.sqrt(x * x + y * y + z * z) + 1;
     return Math.acos(clamp((x * q.ax[6] + y * q.ax[7] + z * q.ax[8]) / R, -1, 1)) + R / 9000 + (p.kind === 'bear' && this._anyFighter ? 2 : 0);
@@ -507,7 +612,7 @@ export class Sim {
   _cycle() {
     if (!this.player.P.missiles) return;
     let best = null, first = null; const id = this.target ? this.target.id : 0;
-    for (const p of this.planes) { if (p.team !== 1 || !p.alive) continue; if (p.id > id && (!best || p.id < best.id)) best = p; if (!first || p.id < first.id) first = p; }
+    for (const p of this._foes()) { if (p.id > id && (!best || p.id < best.id)) best = p; if (!first || p.id < first.id) first = p; }
     const t = best || first; if (t !== this.target) this.lock = 0; this.target = t; this._manualT = 8;
   }
   _targeting(dt) {
@@ -518,20 +623,21 @@ export class Sim {
       if (this._manualT <= 0 || !this.target) {
         let best = null, bs = 1e9; this._anyFighter = false;
         for (const p of this.planes) if (p.team === 1 && p.alive && p.hostile && p.kind === 'bandit') this._anyFighter = true;
-        for (const p of this.planes) if (p.team === 1 && p.alive) { const s = this._score(p) - (p === this.target ? 0.35 : 0); if (s < bs) { bs = s; best = p; } }
+        for (const p of this._foes()) { const s = this._score(p) - (p === this.target ? 0.35 : 0); if (s < bs) { bs = s; best = p; } }
         if (best !== this.target) { this.target = best; this.lock = 0; }
       }
+      const w = WEAPONS[q.wpn] || WEAPONS.ir; if (q.stores) this._sight(q);
       const t = this.target; let ok = false;
-      if (t && t.hostile && q.missiles > 0 && !q.onGround) {
+      if (t && t.hostile && this._lockable(t, w) && q.missiles > 0 && !q.onGround) {
         const x = t.pos.x - q.pos.x, y = t.pos.y - q.pos.y, z = t.pos.z - q.pos.z, R = Math.sqrt(x * x + y * y + z * z) + 1;
-        ok = R < 6000 && (x * q.ax[6] + y * q.ax[7] + z * q.ax[8]) / R > (this.lock >= 1 ? 0.9 : 0.94);
+        ok = R < w.range && (x * q.ax[6] + y * q.ax[7] + z * q.ax[8]) / R > (this.lock >= 1 ? w.hold : w.cone);
         if (ok) {
           this._occlT -= dt;
           if (this._occlT <= 0) { this._occlT = 0.25; this._occl = false; for (let i = 1; i < 10; i++) { const f = i / 10; if (this.world.heightAt(q.pos.x + x * f, q.pos.z + z * f) > q.pos.y + y * f) { this._occl = true; break; } } }
           ok = !this._occl;
         }
       }
-      this.lock = clamp(this.lock + (ok ? dt / this.skill.lockT : -dt * 2), 0, 1);
+      this.lock = clamp(this.lock + (ok ? dt / (this.skill.lockT * w.lockT) : -dt * 2), 0, 1);
     }
     const l = this.lock >= 1; if (l !== this._locked) { this._locked = l; this._emit('lock', l); }
   }
@@ -547,7 +653,7 @@ export class Sim {
       if (!best || !q.alive) break; best.ai.token = true; left--;
     }
     for (const p of this.planes) {
-      if (p.civil || p === q || !p.alive || p.kind === 'bear') continue;
+      if (p.civil || p.drone || p === q || !p.alive || p.kind === 'bear') continue;
       const a = p.ai;
       if (p.team === 1) {
         a.target = a.token || !wing ? (q.alive ? q : wing) : wing;
@@ -561,7 +667,7 @@ export class Sim {
 
   _rearm(dt) {
     const q = this.player; if (!q.alive || !q.P.missiles) return;
-    if (q.missiles < q.P.missiles) { q.mslT += dt; if (q.mslT > 12) { q.mslT = 0; q.missiles++; } } else q.mslT = 0;
+if (q.stores) { for (const k of ORDER) { const w = WEAPONS[k]; if (q.stores[k] < w.n) { q.reT[k] += dt; if (q.reT[k] > w.rearm) { q.reT[k] = 0; q.stores[k]++; } } else q.reT[k] = 0; } this._sync(q); }
     if (q.ammo <= 0) { q.gunEmptyT += dt; if (q.gunEmptyT > 8) { q.gunEmptyT = 0; q.ammo = q.P.ammo; this._emit('message', 'Guns rearmed'); } }
   }
 

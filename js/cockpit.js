@@ -1,6 +1,7 @@
 // First-person cockpits. Geometry is authored around the design eye point (x right, y up, -z forward) and mounted at
 // `eye` in the aircraft body frame, so the host can place `object` exactly like the exterior model. The exterior
 // airframe (shared geometry) is reused so wings, tails and stores are visible when looking around.
+import { WEAPONS } from './sim-weapons.js';
 import * as THREE from 'three';
 import { kit, createJet, createCessna } from './aircraft.js';
 
@@ -173,10 +174,10 @@ function drawJet(L, p, sim, env, st) {
   const frame = (g, a, b2) => { g.fillStyle = '#020604'; g.fillRect(0, 0, 256, 256); a.forEach((s, i) => s && txt(g, s, 26 + i * 51, 10, 10.5, DIM)); b2.forEach((s, i) => s && txt(g, s, 26 + i * 51, 247, 10.5, DIM)); };
   const m0 = sim && sim.mission, safe = p.onGround || (m0 && !['engage', 'turnback', 'rtb', 'identify'].includes(m0.phase));
   L.cell(0, 0, 0.5, 0.5, 256, 256, (g) => { // left DDI: stores management page
-    ddi(g, ['9M', '', 'GUN', '', 'JETT'], ['MENU', '', 'BIT', '', 'DATA'], ['WPN', '', '', '', ''], ['STEP', '', '', '', '']); const n = num(p.missiles); g.strokeStyle = G; g.lineWidth = 2.4;
+    const wd = WEAPONS[p.wpn] || WEAPONS.ir; ddi(g, [wd.hud, '', 'GUN', '', 'JETT'], ['MENU', '', 'BIT', '', 'DATA'], ['WPN', '', '', '', ''], ['STEP', '', '', '', '']); const n = num(p.missiles); g.strokeStyle = G; g.lineWidth = 2.4;
     line(g, 24, 116, 24, 108, 96, 92, 104, 62, 116, 50, 140, 50, 152, 62, 160, 92, 232, 108, 232, 116); line(g, 22, 28, 48, 28, 48, 46, 22, 46, 22, 28); // boxed selection
     [[24, 0], [232, 1], [54, 2], [202, 3], [82, 4], [174, 5], [112, 6], [144, 7]].forEach(([x, i]) => { const y = i < 2 ? 118 : 126 - abs(128 - x) * 0.12, has = n > i; g.strokeStyle = G; g.lineWidth = 2.2; if (has) { line(g, x, y, x, y + 26); line(g, x - 5, y + 26, x, y + 20, x + 5, y + 26); line(g, x - 4, y + 7, x, y, x + 4, y + 7); } else { g.strokeStyle = DIM; line(g, x - 4, y + 6, x + 4, y + 14); line(g, x + 4, y + 6, x - 4, y + 14); } });
-    txt(g, `9M ${n}`, 56, 178, 21, n ? HI : DIM); txt(g, `GUN ${num(p.ammo)}`, 196, 178, 21, p.ammo > 0 ? HI : DIM); txt(g, `FLR ${num(p.flares)}`, 62, 210, 17); txt(g, 'M61 HI', 198, 210, 17); g.lineWidth = 2.4; g.strokeStyle = G; g.strokeRect(98, 68, 60, 24); txt(g, safe ? 'SAFE' : 'ARM', 128, 81, 20, HI);
+    txt(g, `${wd.hud} ${n}`, 56, 178, 21, n ? HI : DIM); txt(g, `GUN ${num(p.ammo)}`, 196, 178, 21, p.ammo > 0 ? HI : DIM); txt(g, `FLR ${num(p.flares)}`, 62, 210, 17); txt(g, 'M61 HI', 198, 210, 17); g.lineWidth = 2.4; g.strokeStyle = G; g.strokeRect(98, 68, 60, 24); txt(g, safe ? 'SAFE' : 'ARM', 128, 81, 20, HI);
   });
   L.cell(0.5, 0, 0.5, 0.5, 256, 256, (g) => { // right DDI: radar attack format (B-scope: azimuth across, range up)
     ddi(g, ['RWS', '', 'HI', '', ''], ['MENU', 'NCTR', '', 'RSET', 'DATA'], ['4B', '', 'AIM', '', ''], ['', '', '', '', '']); const x0 = 34, y0 = 34, W = 188, H = 184, cx = x0 + W / 2, az = 1.22; let near = 1e9; g.strokeStyle = '#1f9a48'; g.lineWidth = 1.6; g.strokeRect(x0, y0, W, H); for (let i = 1; i < 4; i++) { line(g, x0, y0 + (H * i) / 4, x0 + 9, y0 + (H * i) / 4); line(g, x0 + W, y0 + (H * i) / 4, x0 + W - 9, y0 + (H * i) / 4); } for (const a of [-0.5, 0, 0.5]) line(g, cx + a * W * 0.857, y0, cx + a * W * 0.857, y0 + 8);

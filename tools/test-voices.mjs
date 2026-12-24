@@ -1,6 +1,6 @@
 // Every line the mission or the sim can say must have a recording.  node tools/test-voices.mjs
 import fs from 'node:fs'; import { CLIPS } from '../js/voice-lines.js';
-const src = fs.readFileSync(new URL('../js/sim-mission.js', import.meta.url), 'utf8') + fs.readFileSync(new URL('../js/sim.js', import.meta.url), 'utf8'), miss = []; let n = 0;
+const src = ['sim-ground', 'sim-weapons'].map((f) => fs.readFileSync(new URL('../js/' + f + '.js', import.meta.url), 'utf8')).join('') + fs.readFileSync(new URL('../js/sim-mission.js', import.meta.url), 'utf8') + fs.readFileSync(new URL('../js/sim.js', import.meta.url), 'utf8'), miss = []; let n = 0;
 const need = (t) => { n++; if (!CLIPS[t]) miss.push(t); };
 for (const m of src.matchAll(/'((?:[A-Z]|angels|still)[^'\n]*[.!])'/g)) if (!m[1].startsWith('./')) need(m[1]);
 for (const m of src.matchAll(/_emit\('message', '([^']+)'\)/g)) if (m[1] !== 'Combat needs the jet') need(m[1]); need('Weapons hold'); need('Bandit inbound');

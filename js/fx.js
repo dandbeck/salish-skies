@@ -128,6 +128,8 @@ export class Fx {
     for (let i = 0; i < 5; i++) { const j = this.p(SPARK, x, y, z, vx + rnd(32), vy + rnd(32), vz + rnd(32), 0.2 + random() * 0.3, 0.07, 0.03, 22, 11, 3, 1); this.sv[j] = 0.02; this.gr[j] = -3; this.fi[j] = 0; }
     this.puff(x, y, z, vx * 0.7, vy * 0.7, vz * 0.7, 0.7, 0.4, 2.2, 0.3, 0.5, 1.5);
   }
+  /** Soft water mist, lit by the sun and sky. */
+  mist(x, y, z, vx, vy, vz, life, s0, s1, a) { const S = this.u.uSun.value, A = this.u.uAmb.value, L = (q) => (S[q] * 0.035 + A[q] * 0.16) * a, i = this.p(GLOW, x, y, z, vx, vy, vz, life, s0, s1, L('r'), L('g'), L('b'), 1); this.gr[i] = -9; this.dr[i] = 0.9; this.fi[i] = 0.05; return i; }
   impact(x, y, z, kind) {
     if (this.imp > 14) return; this.imp++; const c = this.cam, far = (x - c.x) ** 2 + (z - c.z) ** 2 > 9e6;
     if (kind === 'water') for (let i = 0; i < (far ? 1 : 3); i++) { const j = this.p(SMOKE, x + rnd(0.3), y + 0.3, z + rnd(0.3), rnd(1.2), 9 + random() * 9, rnd(1.2), 0.9 + random() * 0.4, 0.35, 1.5, 0.85, 0.9, 0.93, 0.6); this.gr[j] = -16; this.dr[j] = 0.4; this.sv[j] = 0.09; }

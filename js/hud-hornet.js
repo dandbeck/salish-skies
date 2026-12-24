@@ -1,6 +1,7 @@
 // F/A-18 head-up display and helmet cueing, single-colour stroke symbology.
 // Conformal symbols (ladder, velocity vector, target box) use the real camera projection; the fixed read-outs are laid out in
 // degrees around the gun boresight and clipped to the combiner glass. Off the glass, a small helmet (JHMCS style) set takes over.
+import { WEAPONS } from './sim-weapons.js';
 
 const KT = 1.94384, FT = 3.28084, NM = 1852, D2R = Math.PI / 180, R2D = 180 / Math.PI, BULLET = 1050;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), fin = (v, d = 0) => (Number.isFinite(v) ? v : d);
@@ -110,10 +111,15 @@ export class HornetHud {
   weapons(sim, p, T, tg, nx, ny, aa) {
     const U = this.U, e = nx + 11 * U, lx = nx - 11.1 * U;
     this.line(nx - 0.6 * U, ny - 1.2 * U, nx + 0.6 * U, ny - 1.2 * U); this.line(nx, ny - 1.8 * U, nx, ny - 0.6 * U);  // gun boresight cross
-    this.text('9M ' + fin(p.missiles), nx - 3 * U, ny + 7.9 * U, U, 0.5); this.text('GUN ' + Math.round(fin(p.ammo)), nx + 2.6 * U, ny + 7.9 * U, U, 0.5);
+    this.text((WEAPONS[p.wpn] || WEAPONS.ir).hud + ' ' + fin(p.missiles), nx - 3 * U, ny + 7.9 * U, U, 0.5); this.text('GUN ' + Math.round(fin(p.ammo)), nx + 2.6 * U, ny + 7.9 * U, U, 0.5);
     this.text('F ' + fin(p.flares), lx, ny + 6.9 * U, 0.95 * U);
+    if (p.aimOk && p.wpn !== 'ir' && p.wpn !== 'radar' && this.h._pt(p.aim.x, p.aim.y, p.aim.z)) {                                            // air-to-ground reticle on the spot under the nose, with slant range
+      const x = this.h.sx, y = this.h.sy, r = p.wpn === 'agm' ? 0.7 * U : 1.5 * U, rg = p.pos.distanceTo(p.aim);
+      if (p.wpn === 'agm') { this.line(x - r, y - r, x + r, y - r, x + r, y + r, x - r, y + r, x - r, y - r); this.line(x - 2 * r, y, x - r, y); this.line(x + r, y, x + 2 * r, y); } else { this.circ(x, y, r); for (let i = 0; i < 12; i++) { const t = i * Math.PI / 6; this.line(x + Math.cos(t) * r, y + Math.sin(t) * r, x + Math.cos(t) * r * 1.2, y + Math.sin(t) * r * 1.2); } }
+      this.circ(x, y, 0.09 * U); this.text((rg / NM).toFixed(1), x + r * 1.5, y + r, 0.8 * U);
+    }
     if (!T || !tg) { if (aa && p.missiles > 0) this.circ(nx, ny, 1.6 * U); return; }
-    const hot = T.hostile !== false, m = sim.mission, id = !hot && (!m || /canopy|takeoff|vector/.test(m.phase)) ? 'UNK' : T.kind === 'bear' ? 'TU95' : T.kind === 'bandit' ? 'SU35' : 'UNK';
+    const hot = T.hostile !== false, m = sim.mission, id = !hot && (!m || /canopy|takeoff|vector/.test(m.phase)) ? 'UNK' : T.kind === 'bear' ? 'TU95' : T.drone ? 'DRONE' : T.kind === 'bandit' ? 'SU35' : T.kind === 'barge' ? 'BARGE' : T.kind === 'truck' ? 'TRUCK' : 'UNK';
     this.text(id, lx, ny + 5.6 * U, 0.95 * U); this.text(Math.round(tg.vc * KT / 10) * 10 + ' VC', e, ny + 0.4 * U, 0.95 * U, 1); this.text((tg.d / NM).toFixed(1) + ' RNG', e, ny + 1.9 * U, 0.95 * U, 1);
     if (tg.d < 260 && tg.vc > 20 && this.blink) { const r = 4.5 * U; this.line(nx - r, ny - r, nx + r, ny + r); this.line(nx + r, ny - r, nx - r, ny + r); }   // break X
   }
@@ -157,7 +163,7 @@ export class HornetHud {
     const r = 0.9 * U, i = 0.3 * U; this.line(x - r, y, x - i, y); this.line(x + i, y, x + r, y); this.line(x, y - r, x, y - i); this.line(x, y + i, x, y + r);
     this.text(String(hd).padStart(3, '0'), x, ty - 1.2 * U, S, 0.5);
     const bx = (X, w) => this.line(X, ty + 0.2 * U, X + w, ty + 0.2 * U, X + w, ty + 1.8 * U, X, ty + 1.8 * U, X, ty + 0.2 * U); bx(x - 10 * U, 3.6 * U); bx(x + 5.6 * U, 4.6 * U); this.text(kt, x - 6.8 * U, ty + U, S, 1); this.text(ft, x + 9.8 * U, ty + U, S, 1);
-    this.text('M ' + fin(p.mach).toFixed(2), x - 10 * U, ty + 3.1 * U, 0.75 * U); this.text('G ' + fin(p.g, 1).toFixed(1), x - 10 * U, ty + 4.4 * U, 0.75 * U); this.text('9M ' + p.missiles, x, y + 6 * U, 0.8 * U, 0.5);
+    this.text('M ' + fin(p.mach).toFixed(2), x - 10 * U, ty + 3.1 * U, 0.75 * U); this.text('G ' + fin(p.g, 1).toFixed(1), x - 10 * U, ty + 4.4 * U, 0.75 * U); this.text((WEAPONS[p.wpn] || WEAPONS.ir).hud + ' ' + p.missiles, x, y + 6 * U, 0.8 * U, 0.5);
     if (T) this.text((tg.d / NM).toFixed(1) + ' RNG', x + 10.2 * U, ty + 3.1 * U, 0.75 * U, 1);
   }
 }

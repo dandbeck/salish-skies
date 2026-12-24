@@ -231,7 +231,7 @@ export function thinkCivil(sim, p) {
   }
   const dx = a.wx - p.pos.x, dz = a.wz - p.pos.z, l = Math.sqrt(dx * dx + dz * dz) + 1;
   setDir(a, dx / l, clamp((a.wy - p.pos.y) / 1200, -0.08, 0.08), dz / l);
-  holdSpeed(p, 56, false); a.g = 1.5;
+  holdSpeed(p, p.drone ? 150 : 56, false); a.g = p.drone ? 2.2 : 1.5;
 }
 
 /** Fly towards a point / heading with speed hold (bombers, formation). */

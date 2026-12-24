@@ -1,6 +1,6 @@
 // Streaming world: terrain quadtree, water, trees, buildings, bridges, landmarks.
 import * as THREE from 'three';
-import { COMMON } from './shaders.js';
+import { COMMON, SEA } from './shaders.js';
 
 export const ORIGIN_E = 511920, ORIGIN_N = 5426920, WORLD = 163840, HALF = 81920;
 const DATA = new URL('../data/', import.meta.url).href;
@@ -88,6 +88,8 @@ void main(){
 }`;
 const T_FS = COMMON + /* glsl */`
 uniform sampler2D uImg,uGeo,uWave,uH,uOver; uniform vec4 uGeoR; uniform vec4 uRw[3]; uniform vec2 uRwW[3]; uniform float uWind;
+${SEA}
+
 varying vec2 vF,vI; varying vec3 vRel;
 float rwLight=0.;
 vec3 runway(vec3 alb, vec2 p, float d){
@@ -137,14 +139,11 @@ void main(){
     col+=rwLight*vec3(1.,.72,.35);
   } 
   if(water>.005){
-    vec2 p=wp.xz; float gl=uWind;
-    vec2 s1=texture(uWave,p/173.+uTime*vec2(.011,.016)).rg-.5, s2=texture(uWave,(p*mat2(.36,.93,-.93,.36))/47.+uTime*vec2(-.028,.019)).rg-.5, s3=texture(uWave,(p*mat2(.8,.6,-.6,.8))/11.3+uTime*vec2(.055,.043)).rg-.5, s4=texture(uWave,(p*mat2(.6,-.8,.8,.6))/617.+uTime*vec2(.0026,.0035)).rg-.5;
-    s1=(s1+texture(uWave,(p*mat2(.17,.985,-.985,.17))/277.+uTime*vec2(-.006,.010)).rg-.5)*.72; s2=(s2+texture(uWave,(p*mat2(.9,-.43,.43,.9))/71.+uTime*vec2(.013,.022)).rg-.5)*.72;
-    float f0=exp(-d/14000.),f1=exp(-d/3800.),f2=exp(-d/1200.),f3=exp(-d/330.);
-    float gust=.55+.9*texture(uNoise,p/5200.+uTime*.0012).r*texture(uNoise,p/1700.).b*2.; gl*=gust;
-    vec2 sl=(s4*.24*f0+s1*.62*f1+s2*.80*f2+s3*.85*f3)*gl*.62;
-    float var_=(.0022+.0045*(1.-f1)+.0075*(1.-f2)+.0085*(1.-f3))*gl*gl;
-    vec3 wn=normalize(vec3(-sl.x,1.,-sl.y));
+    vec2 p=wp.xz; float gl=uWind*seaGust(p); vec4 sw=sea(p,d,gl);
+    if(d<700.){ vec2 pd=V.xz/max(V.y,.10); float k=1.-smoothstep(350.,700.,d); for(int i=0;i<3;i++){ p=wp.xz+pd*clamp(sw.w,-1.2,1.2)*k; sw=sea(p,d,gl); } }          // waves have height: shift the look-up along the view ray
+    float f1=exp(-d/3800.),f2=exp(-d/1200.),f3=exp(-d/330.),f5=exp(-d/60.); vec2 sl=sw.xy;
+    vec3 wn=normalize(vec3(-sl.x,1.,-sl.y)); vec3 dx=dFdx(wn),dy=dFdy(wn);
+    float var_=(.0022+.0045*(1.-f1)+.0075*(1.-f2)+.0085*(1.-f3))*gl*gl+min(.18*(dot(dx,dx)+dot(dy,dy)),.02);                                                      // widen the highlight where waves are finer than a pixel
     float nv=max(dot(wn,V),.0); // average fresnel over unresolved slopes
     float Fr=.02+.98*pow(1.-max(nv,sqrt(var_)*.55),5.)/(1.+9.*sqrt(var_));
     vec3 R=reflect(-V,wn); R.y=abs(R.y)+sqrt(var_)*.35; R=normalize(R); 
@@ -157,13 +156,15 @@ void main(){
     float sm=shadowMap(vRel,vec3(0.,1.,0.));
     float wl=dot(alb,vec3(.33)); vec3 ba=max(mix(vec3(wl),alb,.85)-vec3(.0045,.0055,.0085),vec3(.0012,.0028,.003)); vec3 body=ba*.8/PI*(uSunE*max(uSunDir.y,0.)*sun*mix(1.,sm,.5)+uSkyE);
     body*=1.+(texture(uNoise,p/2300.).r-.5)*.25;
+    body+=vec3(.004,.020,.019)*(uSunE*sun*sm*.16+uSkyE*.5)*smoothstep(.05,.9,sw.w)*(.35+pow(sat(dot(-V,uSunDir)*.5+.5),3.))*f2;                                    // light through the crests
     // sun glitter: GGX on the slope variance
     vec3 Hh=normalize(V+uSunDir); float nh=max(dot(wn,Hh),0.); float a2=max(var_*2.1,.00045); float den=nh*nh*(a2-1.)+1.; float D=a2/(PI*den*den);
-    float gli=1.; if(d<5000.){ float g=texture(uNoise,p/3.1+uTime*.21).a*texture(uNoise,p.yx/4.7-uTime*.17).g; gli=mix(1.,smoothstep(.18,.62,g)*2.4,f2); }
+    float gli=1.; if(d<5000.){ float g=texture(uNoise,p/3.1+uTime*.21).a*texture(uNoise,p.yx/4.7-uTime*.17).g; gli=mix(1.,smoothstep(.18,.62,g)*2.4,f2*smoothstep(60.,420.,d)); }
     vec3 spec=uSunE*D*(.02+.98*pow(1.-max(dot(Hh,V),0.),5.))*.25/max(nv,.12)*max(dot(wn,uSunDir),0.)*sun*sm*gli*smoothstep(0.,.03,uSunDir.y);
     vec3 wc=mix(body,refl,sat(Fr))+min(spec,vec3(26.));
     // whitecaps and shoreline wash
     float fo=smoothstep(.80,.95,texture(uNoise,p/vec2(38.,61.)+uTime*vec2(.006,.009)).r*.75+texture(uNoise,p/vec2(9.,17.)+uTime*.012).b*.45)*f1*smoothstep(.95,1.7,gl);
+    if(d<900.){ float ff=texture(uNoise,p/5.3+uTime*.02).b*.55+texture(uNoise,p/1.7-uTime*.03).a*.45; fo=max(fo,smoothstep(.42,1.05,sw.w+ff*.55-.18)*smoothstep(.38,.62,ff)*(1.-smoothstep(300.,900.,d))*.8); }          // foam on the steepest crests
     float shore=smoothstep(.02,.5,1.-water)*smoothstep(.35,.75,texture(uNoise,p/17.+uTime*.013).r+.18*sin(uTime*.7+(p.x+p.y)*.05))*exp(-d/3000.);
     wc=mix(wc,vec3(.62)/PI*(uSunE*max(uSunDir.y,.05)*sun+uSkyE),sat(fo*.55+shore*.5));
     col=mix(col,wc,water); if(water>=.995) col=wc; wf=water*sat(Fr);

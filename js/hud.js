@@ -1,5 +1,6 @@
 // Canvas 2D head-up display. World points are projected with the real camera, so symbols sit on what they mark.
 
+import { WEAPONS } from './sim-weapons.js';
 import { HornetHud } from './hud-hornet.js';
 
 const KT = 1.94384, FT = 3.28084, NM = 1852, D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -171,6 +172,7 @@ export class Hud {
       const ms = input && input.mouseStick; if (ms && ms.active) this._stick(ms);
       return;
     }
+    if (sim.kids) { this._kids(sim, p, dt, touch); return; }
     this._landmarks(landmarks, p, sim, dt, ga);
     if (alive && glass) {
       if (!ga) { this._ladder(p, col); this._fpm(p, col); }
@@ -322,7 +324,21 @@ export class Hud {
     if (label) this._text(label, clamp(x, 34, this.w - 34), y + (dy > 0.5 ? -1 : 1) * (11 * L.u + L.f1), L.f1, col, 'center');
   }
 
-  _name(o, sim) { const m = sim.mission; return o.hostile === false && (!m || PRE_ID[m.phase]) ? 'UNKNOWN' : o.name || (o.kind === 'bear' ? 'Tu-95' : 'BANDIT'); }
+  /** Monster-truck mode: a big score, bouncing arrows over the trucks and nothing else to read. */
+  _kids(sim, p, dt, touch) {
+    const c = this.ctx, L = this.L, u = Math.max(0.8, L.u), t = this._time; let shown = 0, near = null, nd = 1e9;
+    for (const o of sim.ground.items) {
+      if (o.shot || !o.alive || o.state !== 'drive') continue; const d = o.pos.distanceTo(p.pos); if (d < nd) { nd = d; near = o; } if (d > 4200 || !this._pt(o.pos.x, o.pos.y + 14, o.pos.z) || !this._on(20)) continue; shown++;
+      const x = this.sx, s = (d < 1600 ? 20 : 14) * u, y = this.sy - s * 1.5 - Math.abs(Math.sin(t * 5 + o.id)) * 12 * u; c.beginPath(); c.moveTo(x - s * 0.42, y - s); c.lineTo(x + s * 0.42, y - s); c.lineTo(x + s * 0.42, y - s * 0.1); c.lineTo(x + s, y - s * 0.1); c.lineTo(x, y + s); c.lineTo(x - s, y - s * 0.1); c.lineTo(x - s * 0.42, y - s * 0.1); c.closePath(); c.fillStyle = '#ffd21f'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#7a2a00'; c.stroke();
+    }
+    if (!shown && near) { this._pt(near.pos.x, near.pos.y, near.pos.z); const a = this.vx >= 0 ? 1 : -1, x = this.w / 2 + a * this.w * 0.4, y = this.h * 0.42, s = (34 + Math.sin(t * 6) * 5) * u; c.beginPath(); c.moveTo(x + a * s, y); c.lineTo(x - a * s * 0.5, y - s); c.lineTo(x - a * s * 0.5, y + s); c.closePath(); c.fillStyle = '#ffd21f'; c.fill(); c.lineWidth = 4; c.strokeStyle = '#7a2a00'; c.stroke(); }
+    const big = (s, x, y, f, al) => { this._font = ''; c.font = `800 ${f}px Saira, system-ui, sans-serif`; c.textAlign = al; c.lineJoin = 'round'; c.lineWidth = f * 0.16; c.strokeStyle = 'rgba(60,20,0,.85)'; c.strokeText(s, x, y); c.fillStyle = '#ffd21f'; c.fillText(s, x, y); };
+    big(String(sim.ground.count), this.w / 2, (this.L.port ? 96 : 14) + 34 * u, 64 * u, 'center');
+    const m = this._msg; if (m.t > 0) { m.t -= dt; const k = 1 + Math.max(0, m.t - 2.7) * 1.2; let f = 46 * u * k; const w = this.w * 0.9; c.font = `800 ${f}px Saira, system-ui, sans-serif`; f *= Math.min(1, w / Math.max(1, c.measureText(m.text).width)); c.globalAlpha = clamp(m.t * 2, 0, 1); big(m.text, this.w / 2, this.h * 0.27, f, 'center'); c.globalAlpha = 1; }
+    if (!touch && sim.time < 12) big('Press SPACE to shoot a monster truck', this.w / 2, this.h - 46 * u, 26 * u, 'center');
+  }
+
+  _name(o, sim) { const m = sim.mission; if (o.ground || o.drone) return o.name.toUpperCase(); return o.hostile === false && (!m || PRE_ID[m.phase]) ? 'UNKNOWN' : o.name || (o.kind === 'bear' ? 'Tu-95' : 'BANDIT'); }
 
   _contacts(sim, p, nose, nx, ny) {
     const c = this.ctx, L = this.L, pl = sim.planes, T = sim.target; let tx = -999, ty = -999;
@@ -340,6 +356,7 @@ export class Hud {
       if (Math.abs(x - tx) > 90 * L.u || Math.abs(y - ty) > 60 * L.u) this._text(this._range(d), x, y - s - 7 - L.f1 * 0.7, L.f1 * 0.92, col, 'center');
       c.globalAlpha = 1;
     }
+    if (p.aimOk && WEAPONS[p.wpn] && this._pt(p.aim.x, p.aim.y, p.aim.z) && this._on(10)) { const r = 13 * L.u, x = this.sx, y = this.sy; c.beginPath(); c.arc(x, y, r, 0, 7); c.moveTo(x + 2, y); c.arc(x, y, 2, 0, 7); this._ink(GREEN, 1.8); this._text(this._range(p.pos.distanceTo(p.aim)), x + r + 5, y, L.f1, GREEN, 'left'); }
     // gun cross
     if (nose) {
       const r = 9 * L.u; c.beginPath(); c.moveTo(nx - r, ny); c.lineTo(nx - r * 0.35, ny); c.moveTo(nx + r * 0.35, ny); c.lineTo(nx + r, ny); c.moveTo(nx, ny - r); c.lineTo(nx, ny - r * 0.35); c.moveTo(nx, ny + r * 0.35); c.lineTo(nx, ny + r);
@@ -490,7 +507,7 @@ export class Hud {
       const x = this.w - S.r - 24; let y = this.h - S.b - 28; const lh = L.f2 * 1.55, bw = 96 * L.u;
       if (!ga) {
         const row = (n, v, cl) => { this._text(n, x - 62 * L.u, y, L.f1, cl, 'right'); this._text(v, x, y, L.f3, cl, 'right'); y -= lh; };
-        row('FLARES', String(fin(p.flares)), p.flares > 0 ? col : AMBER); row('MISSILES', String(fin(p.missiles)), p.missiles > 0 ? (sim.lock >= 1 ? RED : col) : AMBER);
+        row('FLARES', String(fin(p.flares)), p.flares > 0 ? col : AMBER); row(p.wpn ? WEAPONS[p.wpn].name.toUpperCase() : 'MISSILES', String(fin(p.missiles)), p.missiles > 0 ? (sim.lock >= 1 ? RED : col) : AMBER);
         row('GUN', String(Math.round(fin(p.ammo))), p.ammo > 60 ? col : AMBER);
       }
       if (!ga || hp < 0.995) {

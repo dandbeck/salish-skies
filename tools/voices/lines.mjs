@@ -30,5 +30,10 @@ B('Bear lead, turning west. We are leaving.'); S('Bears are outbound. Outstandin
 S('Viper 1, you are cleared home. Runway two six left.', 'Viper One, you are cleared home. Runway two six left.'); W('Welcome home, Viper 1. Beautiful landing.', 'Welcome home, Viper One. Beautiful landing.');
 // dogfight
 S('Bandit inbound', 'Bandit inbound!'); for (let i = 2; i <= 8; i++) S(`${i} bandits inbound`, `${num(i)} bandits inbound.`); S('Wave clear. Rearmed'); S('Viper 2 is on your wing', 'Viper Two is on your wing.');
+// weapons and practice range
+V('Fox two', 'Fox two!'); V('Fox three', 'Fox three!'); V('Rifle', 'Rifle!'); S('Viper 1, range is hot. Drones and barges are yours.', 'Viper One, range is hot. Drones and barges are yours.');
+for (const w of ['Sidewinder', 'AMRAAM', 'Maverick', 'Rockets', 'Monster trucks']) C(w, w === 'AMRAAM' ? 'Am ram.' : w + '.'); C('Good hit', 'Good hit.');
+// monster trucks
+for (const t of ['Kaboom!', 'Nice shot!', 'Wow! Look at that!', 'You got one!', 'Truck away!', 'Five monster trucks!', 'Ten monster trucks! You are a super pilot!', 'Twenty monster trucks! Unbelievable!']) C(t);
 // cockpit warning voice
 C('Weapons hold'); C('No lock'); C('Missiles rearming'); C('Guns rearmed'); C('pull', 'Pull up! Pull up!'); C('missile', 'Missile. Missile.'); C('stall', 'Stall warning. Stall warning.'); C('overg', 'Over, jee. Over, jee.');

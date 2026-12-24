@@ -18,6 +18,11 @@ URL options: `?q=low|med|high`, `?noadapt=1` (fixed render resolution).
 `js/hud-hornet.js` F/A-18 HUD and helmet symbology, `js/hud.js` other overlays, `js/input.js`, `js/audio.js`.
 `CONTRACT.md` describes the module interfaces.
 
+## Weapons
+Keys 1 to 5 (or Z, or the button above the missile button on a phone): Sidewinder, AMRAAM, Maverick, rockets, monster trucks. All fire without a lock. Free flight in the jet adds target drones and barges. `js/sim-weapons.js` holds the numbers, `js/sim-ground.js` the barges and trucks.
+
+**Monster trucks** is a mode for small children: one button, assisted flying, no crashes.
+
 ## Voices
 Radio and warning lines are synthetic speech from Kokoro-82M (Apache-2.0). `tools/voices/lines.mjs` lists them, `tools/voices/pack.py` builds `data/voices.mp3`.
 

@@ -706,7 +706,7 @@ function fighterAnim(rig, dt, p, st, cfg) {
   rig.set('nozR', 0, st.noz, st.noz, 1); rig.set('nozL', 0, st.noz, st.noz, 1);
   const g = clamp(num(p.gear)), on = g > 0.01 ? 1 : 0, sw = 1 - smooth(0.15, 1, g), dr = 1 - smooth(0, 0.35, g);
   rig.set('gearN', sw * 1.65 * (cfg.noseDir || 1), on); rig.set('gearR', -sw * 1.6, on); rig.set('gearL', -sw * 1.6, on); rig.set('gdoorR', dr * 1.5, on); rig.set('gdoorL', dr * 1.5, on); rig.set('gdoorN', dr * 1.5, on); rig.set('bay', 0, on);
-  const n = typeof p.missiles === 'number' ? p.missiles : 99; for (let i = 0; i < cfg.stores; i++) rig.set(STORES[i], 0, n > i ? 1 : 0);
+  const n = typeof p.hung === 'number' ? p.hung : typeof p.missiles === 'number' ? p.missiles : 99; for (let i = 0; i < cfg.stores; i++) rig.set(STORES[i], 0, n > i ? 1 : 0);
 }
 const STORES = ['m0R', 'm0L', 'm1R', 'm1L', 'm2R', 'm2L', 'm3R', 'm3L'], EMPTY = {};
 const newState = () => ({ zero: { ail: 0, ele: 0, rud: 0 }, ail: 0, ele: 0, rud: 0, brake: 0, flaps: 0, noz: 1, t: Math.random() * 3, prop: 0 });

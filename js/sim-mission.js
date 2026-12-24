@@ -127,7 +127,7 @@ export class Mission {
   playerDown(cause) {
     if (this.phase === 'rtb' || this.result) return;
     this.say(1.2, SC, 'Viper 1, Sidecar. Viper 1, respond.');
-    this._end('failure', cause === 'shot' ? 'Viper 1 was shot down' : 'Viper 1 crashed');
+    this._end('failure', cause === 'shot' ? 'Viper 1 was shot down' : cause === 'ditched' ? 'Viper 1 ditched. The pilot is safe' : cause === 'belly' ? 'Viper 1 made a crash landing. The pilot is safe' : 'Viper 1 crashed');
   }
   _end(result, reason) {
     if (this.result) return; this.result = result; this.reason = reason;

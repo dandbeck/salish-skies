@@ -132,11 +132,11 @@ vec2 h2(vec2 p,float n){ p=mod(p,n); vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.
 float vn(vec2 p,float n){ p*=n; vec2 i=floor(p),f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.); return mix(mix(h2(i,n).x,h2(i+vec2(1,0),n).x,f.x),mix(h2(i+vec2(0,1),n).x,h2(i+vec2(1,1),n).x,f.x),f.y); }
 float wo(vec2 p,float n){ p*=n; vec2 i=floor(p),f=fract(p); float m=1.; for(int x=-1;x<2;x++)for(int y=-1;y<2;y++){ vec2 g=vec2(x,y); vec2 r=g+h2(i+g,n)-f; m=min(m,dot(r,r)); } return 1.-sqrt(m); }
 float fbm(vec2 p,float n){ float s=0.,a=.5; for(int i=0;i<6;i++){ s+=a*vn(p,n); n*=2.; a*=.5; } return s; }
-float wave(vec2 p){ float s=0.; for(int i=0;i<26;i++){ float fi=float(i); vec2 r=h2(vec2(fi,7.),97.); float k=floor(3.+pow(fi,1.12)); float a=(r.x-.5)*2.5; vec2 d=floor(vec2(cos(a),sin(a))*k+.5); float l=max(length(d),1.); float ph=dot(d,p)*6.28318+r.y*6.28; s+=pow(.5+.5*sin(ph),1.6)*pow(l,-1.02); } return s; }
+float wave(vec2 p){ float s=0.; for(int i=0;i<30;i++){ float fi=float(i); vec2 r=h2(vec2(fi,7.),97.); float k=floor(3.+pow(fi,1.12)); float a=(r.x-.5)*2.1; vec2 d=floor(vec2(cos(a),sin(a))*k+.5); float l=max(length(d),1.); float ph=dot(d,p)*6.28318+r.y*6.28; s+=pow(.5+.5*sin(ph),2.)*pow(l,-1.42)*2.3; } return s; }
 void main(){
   if(uMode<.5){ float a=fbm(vUv,4.); float b=wo(vUv,5.)*.6+wo(vUv,10.)*.3+wo(vUv,20.)*.1; float c=fbm(vUv+.31,6.); float s=fbm(vec2(vUv.x*1.,vUv.y)+.7,3.); gl_FragColor=vec4(smoothstep(.25,.75,a),mix(b,c,.4),c,s); }
   else if(uMode<1.5){ gl_FragColor=vec4(fbm(vUv,8.),wo(vUv,12.),fbm(vUv+.5,32.),wo(vUv+.3,40.)); }
-  else { float e=1./256.; float h=wave(vUv); vec2 g=vec2(wave(vUv+vec2(e,0.))-wave(vUv-vec2(e,0.)),wave(vUv+vec2(0.,e))-wave(vUv-vec2(0.,e)))/(2.*e); gl_FragColor=vec4(g*.018*.5+.5,h*.25,1.); }
+  else { float e=1./256.; float h=wave(vUv); vec2 g=vec2(wave(vUv+vec2(e,0.))-wave(vUv-vec2(e,0.)),wave(vUv+vec2(0.,e))-wave(vUv-vec2(0.,e)))/(2.*e); gl_FragColor=vec4(g*.018*.5+.5,(h-.8)*.25+.5,1.); }
 }`;
 
 // march the regional height map toward the sun: result = height needed to be in sunlight
@@ -233,8 +233,22 @@ void main(){
   gl_FragColor=mix(av*.75+c*.25,h,k); outAux=vec4(mix(sa,ha.r,k),a.g,a.b,1.);
 }`;
 
+// Sea surface shared by the water material and its screen-space reflections. xy = slope, z = height (m) above the mean, w = height of the short waves only.
+export const SEA = /* glsl */`
+#define WV(P,L,S) (texture(uWave,(P)/L+uTime*S).rgb-.5)
+vec4 sea(vec2 p,float d,float gl){
+  float f0=exp(-d/14000.),f1=exp(-d/3800.),f2=exp(-d/1200.),f3=exp(-d/330.),f4=exp(-d/90.),f5=exp(-d/38.);
+  vec3 a=(WV(p,173.,vec2(.011,.016))+WV(p*mat2(.17,.985,-.985,.17),277.,vec2(-.006,.010)))*.72, b=(WV(p*mat2(.36,.93,-.93,.36),47.,vec2(-.028,.019))+WV(p*mat2(.9,-.43,.43,.9),71.,vec2(.013,.022)))*.72, c=WV(p*mat2(.8,.6,-.6,.8),11.3,vec2(.055,.043)), e=WV(p*mat2(.6,-.8,.8,.6),617.,vec2(.0026,.0035));
+  vec2 s=e.rg*.24*f0+a.rg*.62*f1+b.rg*.80*f2+c.rg*.85*f3; float h=c.b*.22*f3+b.b*.85*f2;
+  if(d<260.){ vec3 g=WV(p*mat2(.28,-.96,.96,.28),4.3,vec2(-.09,.12)), k=WV(p*mat2(.95,.31,-.31,.95),1.37,vec2(.21,-.17)); s+=g.rg*.80*f4+k.rg*.62*f5; h+=g.b*.07*f4; }
+  return vec4(s*gl*.70,(h+a.b*2.4*f1)*gl,h*gl);
+}
+float seaGust(vec2 p){ return .55+.9*texture(uNoise,p/5200.+uTime*.0012).r*texture(uNoise,p/1700.).b*2.; }
+`;
+
 export const COMPOSITE = /* glsl */`
-varying vec2 vUv; uniform sampler2D uColor,uDepth,uCl,uClAux; uniform mat4 uInvPR; uniform vec2 uNF,uLRes; uniform float uSunDisc; uniform mat4 uPR; uniform sampler2D uWave;
+varying vec2 vUv; uniform sampler2D uColor,uDepth,uCl,uClAux; uniform mat4 uInvPR; uniform vec2 uNF,uLRes; uniform float uSunDisc; uniform mat4 uPR; uniform sampler2D uWave; uniform float uWind;
+${SEA}
 float linDepth(float z){ return uNF.x*uNF.y/(uNF.y-z*(uNF.y-uNF.x)); }
 void main(){
   float z=textureLod(uDepth,vUv,0.).r; vec4 c4=textureLod(uColor,vUv,0.); vec3 c=c4.rgb;
@@ -246,12 +260,12 @@ void main(){
   cl/=ws; sh/=ws; float shaft=mix(.26,1.,smoothstep(.0,.95,sh));
   #ifdef SSR
   if(!isSky&&c4.a<.985){ // mirror the scene in water: march the depth buffer along the reflected ray
-    float Fr=1.-c4.a; vec3 wp=rd*dist; vec2 q=wp.xz+uCam.xz; float fk=exp(-dist/2500.);
-    vec2 w=(texture(uWave,q/47.+uTime*vec2(-.028,.019)).rg-.5)*.05*fk+(texture(uWave,q/173.+uTime*vec2(.011,.016)).rg-.5)*.05;
-    vec3 R=reflect(rd,normalize(vec3(-w.x,1.,-w.y))); R.y=abs(R.y)+.002; float s=max(6.,dist*.012)*(.7+.6*hash12(gl_FragCoord.xy+fract(uTime)*91.)); vec3 hit=vec3(0.); float ok=0.; float ps=0.;
-    for(int i=0;i<22;i++){ vec3 p=wp+R*s; vec4 h=uPR*vec4(p,1.); if(h.w<=0.) break; vec2 uv=h.xy/h.w*.5+.5; if(uv.x<0.||uv.x>1.||uv.y>1.||uv.y<0.) break; float zz=textureLod(uDepth,uv,0.).r; float ld=linDepth(zz), rd_=dot(p,fw); 
-      if(zz<1.&&ld<rd_&&rd_-ld<(s-ps)*1.6+4.){ vec4 cc=textureLod(uColor,uv,0.); if(cc.a>.985){ hit=cc.rgb; ok=1.; vec2 e=abs(uv*2.-1.); ok*=(1.-smoothstep(.85,1.,e.x))*(1.-smoothstep(.9,1.,uv.y)); vec3 Tt=exp(-airTau(20.,.01,s)); hit=hit*Tt+sky(normalize(vec3(R.x,.03,R.z)))*(1.-Tt); break; } }
-      ps=s; s*=1.34; }
+    float Fr=1.-c4.a; vec3 wp=rd*dist; vec2 q=wp.xz+uCam.xz; vec2 w=sea(q,dist,uWind*seaGust(q)).xy; w*=mix(.62,1.,smoothstep(20.,400.,dist));
+    vec3 R=reflect(rd,normalize(vec3(-w.x,1.,-w.y))); R.y=abs(R.y)+.002; float s0=max(1.2,dist*.012), s=s0*(.85+.3*fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))), ps=0., ok=0.; vec3 hit=vec3(0.);
+    for(int i=0;i<26;i++){ vec3 p=wp+R*s; vec4 h=uPR*vec4(p,1.); if(h.w<=0.) break; vec2 uv=h.xy/h.w*.5+.5; if(uv.x<0.||uv.x>1.||uv.y>1.||uv.y<0.) break; float zz=textureLod(uDepth,uv,0.).r; float ld=linDepth(zz), rd_=dot(p,fw);
+      if(zz<1.&&ld<rd_&&rd_-ld<(s-ps)*1.6+4.){ float lo=ps,hi=s; for(int j=0;j<5;j++){ float m=.5*(lo+hi); vec3 p2=wp+R*m; vec4 h2=uPR*vec4(p2,1.); vec2 u2=h2.xy/h2.w*.5+.5; if(linDepth(textureLod(uDepth,u2,0.).r)<dot(p2,fw)){ hi=m; uv=u2; } else lo=m; }   // close in on the surface, so no speckle
+        vec4 cc=textureLod(uColor,uv,0.); if(cc.a>.985){ hit=min(cc.rgb,vec3(6.)); ok=1.; vec2 e=abs(uv*2.-1.); ok*=(1.-smoothstep(.85,1.,e.x))*(1.-smoothstep(.9,1.,uv.y)); vec3 Tt=exp(-airTau(20.,.01,s)); hit=hit*Tt+sky(normalize(vec3(R.x,.03,R.z)))*(1.-Tt); break; } }
+      ps=s; s*=1.32; }
     c=mix(c,hit,sat(Fr*ok*1.05));
   }
   #endif

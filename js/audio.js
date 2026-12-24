@@ -6,6 +6,7 @@ import { CLIPS, seconds } from './voice-lines.js';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 const fin = (v, d = 0) => (Number.isFinite(v) ? v : d);
+const KID = /shot!|Kaboom|Wow|got one|monster|Truck away/;
 const SOUND = 343, MAX_SHOTS = 18;
 
 export class GameAudio {
@@ -59,7 +60,9 @@ export class GameAudio {
     on('lock', (b) => { if (b) this.blip(1650, 0.05, 0.05); });
     on('kill', (plane, byPlayer) => { if (byPlayer) { this.blip(880, 0.07, 0.07); this.blip(1320, 0.12, 0.07, 0.08); } });
     on('radio', (r) => this.radio(r));
-    on('message', (m) => { const x = m && m.text ? m.text : m; if (CLIPS[x]) this.warn(x, 2.5, /inbound|Wave/.test(x)); });
+    on('belly', (p, kind, s) => { this._thump(95, 30, 1.2, 0.5); this._burst({ f0: kind === 'water' ? 1400 : 800, f1: 250, q: 0.5, gain: 1.1, dur: kind === 'water' ? 1.3 : 0.7 }); }); on('scrape', (p, kind, k) => this.scrape(kind, k));
+    on('weapon', () => this.blip(520, 0.04, 0.06)); on('thud', (o) => this.thud(o.pos)); on('launch', (o) => this.whee(o.pos)); on('truck', () => this.truckAway());
+    on('message', (m) => { const x = m && m.text ? m.text : m; if (CLIPS[x]) this.warn(x, KID.test(x) ? 0.8 : 2.5, /inbound|Wave/.test(x)); });
     on('incoming', (b) => { if (b && sim.player && sim.player.kind !== 'cessna') this.warn('missile', 6); });
   }
 
@@ -365,6 +368,15 @@ export class GameAudio {
 
   /** Going through Mach 1, heard from inside: a double thud through the airframe. */
   boom() { if (!this.ctx || this.paused) return; this._thump(74, 26, 1.2, 0.5); this._thump(62, 24, 0.9, 0.6, 0.13); this._burst({ f0: 420, f1: 110, q: 0.6, gain: 0.7, atk: 0.01, dur: 0.9 }); }
+
+  /** Belly on water (rush) or ground (grinding metal). */
+  scrape(kind, k) { if (!this.ctx || !this._ok('scrape', 0.09)) return; const g = clamp(k, 0.15, 1.6); if (kind === 'water') this._burst({ f0: 900 + Math.random() * 700, f1: 420, q: 0.4, gain: 0.55 * g, atk: 0.03, dur: 0.34 }); else { this._burst({ f0: 500 + Math.random() * 500, f1: 260, q: 0.7, gain: 0.55 * g, atk: 0.02, dur: 0.24 }); this._burst({ f0: 2300 + Math.random() * 1500, f1: 1700, q: 7, gain: 0.35 * g, atk: 0.02, dur: 0.2 }); } if (k > 2) this._thump(110, 34, 0.9, 0.35); }
+  /** A truck landing on its springs. */
+  thud(pos) { if (!this.ctx || !this._ok('thud', 0.08)) return; const w = this._where(pos), a = 1 / (1 + w.d / 500); this._thump(110, 38, 1.1 * a, 0.28); this._burst({ f0: 900, f1: 260, q: 0.8, gain: 0.7 * a, dur: 0.22, pan: w.pan }); this._thump(190, 420, 0.22 * a, 0.3, 0.09, 'triangle'); }
+  /** Slide whistle: up, over and down. */
+  whee(pos) { if (!this.ctx || !this._ok('whee', 0.2)) return; const a = 1 / (1 + this._where(pos).d / 900); this._thump(420, 1500, 0.3 * a, 1.1, 0.05, 'triangle'); this._thump(1500, 300, 0.3 * a, 1.9, 1.15, 'triangle'); }
+  /** Truck leaves the rack: clunk, horn, engine rev. */
+  truckAway() { if (!this.ctx || !this._ok('truck', 0.15)) return; this._thump(130, 50, 0.7, 0.18); for (const [f, t, d] of [[311, 0.06, 0.14], [392, 0.06, 0.14], [311, 0.26, 0.34], [392, 0.26, 0.34]]) this._thump(f, f, 0.17, d, t, 'sawtooth'); this._thump(60, 150, 0.35, 0.8, 0.15, 'sawtooth'); }
 
   impact(pos, where) {
     if (!this.ctx || !this._ok('impact', 0.09)) return;
