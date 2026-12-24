@@ -18,7 +18,8 @@ vec2 skyUV(vec3 d){
   float el = asin(clamp(d.y,-1.,1.))/(PI*.5);
   return vec2(fract(az/(2.*PI)+1.), .5+.5*sign(el)*sqrt(abs(el)));
 }
-vec3 sky(vec3 d){ return textureLod(uSky, skyUV(d), 0.).rgb; }
+vec3 sky(vec3 d){ vec3 c=textureLod(uSky, skyUV(d), 0.).rgb; float k=smoothstep(.93,.998,d.y);
+  if(k>0.) c=mix(c,.25*(c+textureLod(uSky,skyUV(vec3(-d.x,d.yz)*vec3(1.,1.,-1.)),0.).rgb+textureLod(uSky,skyUV(vec3(d.z,d.y,-d.x)),0.).rgb+textureLod(uSky,skyUV(vec3(-d.z,d.y,d.x)),0.).rgb),k); return c; }   // no pinwheel straight up
 // optical depth of an exponential atmosphere along a segment
 float od(float h0, float dy, float t, float H){
   float a = exp(-max(h0,0.)/H);
@@ -132,11 +133,9 @@ vec2 h2(vec2 p,float n){ p=mod(p,n); vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.
 float vn(vec2 p,float n){ p*=n; vec2 i=floor(p),f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.); return mix(mix(h2(i,n).x,h2(i+vec2(1,0),n).x,f.x),mix(h2(i+vec2(0,1),n).x,h2(i+vec2(1,1),n).x,f.x),f.y); }
 float wo(vec2 p,float n){ p*=n; vec2 i=floor(p),f=fract(p); float m=1.; for(int x=-1;x<2;x++)for(int y=-1;y<2;y++){ vec2 g=vec2(x,y); vec2 r=g+h2(i+g,n)-f; m=min(m,dot(r,r)); } return 1.-sqrt(m); }
 float fbm(vec2 p,float n){ float s=0.,a=.5; for(int i=0;i<6;i++){ s+=a*vn(p,n); n*=2.; a*=.5; } return s; }
-float wave(vec2 p){ float s=0.; for(int i=0;i<30;i++){ float fi=float(i); vec2 r=h2(vec2(fi,7.),97.); float k=floor(3.+pow(fi,1.12)); float a=(r.x-.5)*2.1; vec2 d=floor(vec2(cos(a),sin(a))*k+.5); float l=max(length(d),1.); float ph=dot(d,p)*6.28318+r.y*6.28; s+=pow(.5+.5*sin(ph),2.)*pow(l,-1.42)*2.3; } return s; }
 void main(){
   if(uMode<.5){ float a=fbm(vUv,4.); float b=wo(vUv,5.)*.6+wo(vUv,10.)*.3+wo(vUv,20.)*.1; float c=fbm(vUv+.31,6.); float s=fbm(vec2(vUv.x*1.,vUv.y)+.7,3.); gl_FragColor=vec4(smoothstep(.25,.75,a),mix(b,c,.4),c,s); }
-  else if(uMode<1.5){ gl_FragColor=vec4(fbm(vUv,8.),wo(vUv,12.),fbm(vUv+.5,32.),wo(vUv+.3,40.)); }
-  else { float e=1./256.; float h=wave(vUv); vec2 g=vec2(wave(vUv+vec2(e,0.))-wave(vUv-vec2(e,0.)),wave(vUv+vec2(0.,e))-wave(vUv-vec2(0.,e)))/(2.*e); gl_FragColor=vec4(g*.018*.5+.5,(h-.8)*.25+.5,1.); }
+  else { gl_FragColor=vec4(fbm(vUv,8.),wo(vUv,12.),fbm(vUv+.5,32.),wo(vUv+.3,40.)); }
 }`;
 
 // march the regional height map toward the sun: result = height needed to be in sunlight
@@ -236,14 +235,17 @@ void main(){
 // Sea surface shared by the water material and its screen-space reflections. xy = slope, z = height (m) above the mean, w = height of the short waves only.
 export const SEA = /* glsl */`
 #define WV(P,L,S) (texture(uWave,(P)/L+uTime*S).rgb-.5)
-vec4 sea(vec2 p,float d,float gl){
-  float f0=exp(-d/14000.),f1=exp(-d/3800.),f2=exp(-d/1200.),f3=exp(-d/330.),f4=exp(-d/90.),f5=exp(-d/38.);
-  vec3 a=(WV(p,173.,vec2(.011,.016))+WV(p*mat2(.17,.985,-.985,.17),277.,vec2(-.006,.010)))*.72, b=(WV(p*mat2(.36,.93,-.93,.36),47.,vec2(-.028,.019))+WV(p*mat2(.9,-.43,.43,.9),71.,vec2(.013,.022)))*.72, c=WV(p*mat2(.8,.6,-.6,.8),11.3,vec2(.055,.043)), e=WV(p*mat2(.6,-.8,.8,.6),617.,vec2(.0026,.0035));
-  vec2 s=e.rg*.24*f0+a.rg*.62*f1+b.rg*.80*f2+c.rg*.85*f3; float h=c.b*.22*f3+b.b*.85*f2;
-  if(d<260.){ vec3 g=WV(p*mat2(.28,-.96,.96,.28),4.3,vec2(-.09,.12)), k=WV(p*mat2(.95,.31,-.31,.95),1.37,vec2(.21,-.17)); s+=g.rg*.80*f4+k.rg*.62*f5; h+=g.b*.07*f4; }
-  return vec4(s*gl*.70,(h+a.b*2.4*f1)*gl,h*gl);
+// All layers run within about 15 degrees of the wind: crossing them at right angles weaves a visible grid. The warp bends the repeats out of line.
+vec2 seaWarp(vec2 p){ return vec2(sin(dot(p,vec2(.00093,.00171))+1.3),sin(dot(p,vec2(-.00148,.00117))+4.1))*105.+vec2(sin(dot(p,vec2(-.0031,.0017))+.4),sin(dot(p,vec2(.0012,.0034))+2.2))*36.+vec2(sin(dot(p,vec2(.0071,.0062))),sin(dot(p,vec2(-.0083,.0049))+5.))*11.; }   // smooth maths: a noise texture here steps, and the steps show as squares
+vec4 sea(vec2 p0,vec2 w,float d,float gl){
+  float f0=exp(-d/14000.),f1=exp(-d/3800.),f2=exp(-d/1200.),f3=exp(-d/330.),f4=exp(-d/90.),f5=exp(-d/38.); vec2 p=(p0+w)*mat2(0.9205,-0.3907,0.3907,0.9205);
+  vec3 a=(WV(p*mat2(0.9877,0.1564,-0.1564,0.9877),307.,vec2(-.006,.004))+WV(p*mat2(0.9816,-0.1908,0.1908,0.9816)+w*.6,461.,vec2(-.005,-.003)))*.72, b=(WV(p*mat2(0.9703,0.2419,-0.2419,0.9703)-w*.3,83.,vec2(-.017,.007))+WV(p*mat2(0.9903,-0.1392,0.1392,0.9903),131.,vec2(-.012,-.005)))*.72, c=(WV(p*mat2(0.9781,0.2079,-0.2079,0.9781),19.7,vec2(-.045,.013))+WV(p*mat2(0.9659,-0.2588,0.2588,0.9659),27.1,vec2(-.034,-.011)))*.72, e=WV(p*mat2(0.9945,-0.1045,0.1045,0.9945),977.,vec2(-.0024,.0011));
+  vec2 s=e.rg*.24*f0+a.rg*.62*f1+b.rg*.80*f2+c.rg*.80*f3; float h=c.b*.38*f3+b.b*1.3*f2;
+  if(d<260.){ vec3 g=WV(p*mat2(0.9781,-0.2079,0.2079,0.9781),6.1,vec2(-.11,.03)), k=WV(p*mat2(0.9613,0.2756,-0.2756,0.9613),1.73,vec2(-.23,-.06)); s+=g.rg*.80*f4+k.rg*.62*f5; h+=g.b*.09*f4; }
+  s=s*mat2(0.9205,-0.3907,0.3907,0.9205); // back to world axes
+  return vec4(s*gl*.70,(h+a.b*3.6*f1)*gl,h*gl);
 }
-float seaGust(vec2 p){ return .55+.9*texture(uNoise,p/5200.+uTime*.0012).r*texture(uNoise,p/1700.).b*2.; }
+float seaGust(vec2 p,vec2 w){ vec2 q=p*mat2(0.8746,0.4848,-0.4848,0.8746)+w*2.; return .55+.9*texture(uNoise,q/9700.+uTime*.0007).r*texture(uNoise,q*mat2(0.7547,0.6561,-0.6561,0.7547)/5300.).r*2.; }
 `;
 
 export const COMPOSITE = /* glsl */`
@@ -260,7 +262,7 @@ void main(){
   cl/=ws; sh/=ws; float shaft=mix(.26,1.,smoothstep(.0,.95,sh));
   #ifdef SSR
   if(!isSky&&c4.a<.985){ // mirror the scene in water: march the depth buffer along the reflected ray
-    float Fr=1.-c4.a; vec3 wp=rd*dist; vec2 q=wp.xz+uCam.xz; vec2 w=sea(q,dist,uWind*seaGust(q)).xy; w*=mix(.62,1.,smoothstep(20.,400.,dist));
+    float Fr=1.-c4.a; vec3 wp=rd*dist; vec2 q=wp.xz+uCam.xz; vec2 wr=seaWarp(q), w=sea(q,wr,dist,uWind*seaGust(q,wr)).xy; w*=mix(.62,1.,smoothstep(20.,400.,dist));
     vec3 R=reflect(rd,normalize(vec3(-w.x,1.,-w.y))); R.y=abs(R.y)+.002; float s0=max(1.2,dist*.012), s=s0*(.85+.3*fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))), ps=0., ok=0.; vec3 hit=vec3(0.);
     for(int i=0;i<26;i++){ vec3 p=wp+R*s; vec4 h=uPR*vec4(p,1.); if(h.w<=0.) break; vec2 uv=h.xy/h.w*.5+.5; if(uv.x<0.||uv.x>1.||uv.y>1.||uv.y<0.) break; float zz=textureLod(uDepth,uv,0.).r; float ld=linDepth(zz), rd_=dot(p,fw);
       if(zz<1.&&ld<rd_&&rd_-ld<(s-ps)*1.6+4.){ float lo=ps,hi=s; for(int j=0;j<5;j++){ float m=.5*(lo+hi); vec3 p2=wp+R*m; vec4 h2=uPR*vec4(p2,1.); vec2 u2=h2.xy/h2.w*.5+.5; if(linDepth(textureLod(uDepth,u2,0.).r)<dot(p2,fw)){ hi=m; uv=u2; } else lo=m; }   // close in on the surface, so no speckle
@@ -285,7 +287,7 @@ void main(){
     c*=mix(1.,shaft,.35*sat(1.-rd.y*4.));
   } else c=aerial(c,rd,dist,shaft);
   c=c*cl.a+cl.rgb;
-  gl_FragColor=vec4(max(c,0.),1.);
+  gl_FragColor=vec4(max(c,0.),!isSky&&c4.a<.985?0.:1.);   // alpha 0 marks water: the edge smoother would comb its ripples into rows and columns
 }`;
 
 export const DOWN = /* glsl */`
@@ -297,7 +299,7 @@ precision highp float; varying vec2 vUv; uniform sampler2D uT,uB; uniform vec2 u
 void main(){ vec3 c=vec3(0.); for(int x=-1;x<2;x++)for(int y=-1;y<2;y++){ float w=(x==0?2.:1.)*(y==0?2.:1.)/16.; c+=texture2D(uT,vUv+vec2(x,y)*uPx).rgb*w; } gl_FragColor=vec4(texture2D(uB,vUv).rgb+c*uK,1.); }`;
 
 export const FINAL = /* glsl */`
-precision highp float; varying vec2 vUv; uniform sampler2D uT,uBloom,uDepth,uCl,uCk; uniform vec2 uPx,uSunUV; uniform float uCkOn,uExp,uFX,uTime,uSunVis,uG,uAspect,uHit; uniform vec3 uSunCol;
+precision highp float; varying vec2 vUv; uniform sampler2D uT,uBloom,uDepth,uCl,uCk; uniform vec2 uPx,uSunUV; uniform float uCkOn,uUp,uExp,uFX,uTime,uSunVis,uG,uAspect,uHit; uniform vec3 uSunCol;
 // AgX (Troy Sobotka), minimal fit by Benjamin Wrensch, with a punchier look
 vec3 agxC(vec3 x){ vec3 a=x*x,b=a*a; return 15.5*b*a-40.14*b*x+31.96*b-6.868*a*x+.4298*a+.1191*x-.00232; }
 vec3 tone(vec3 v){
@@ -307,9 +309,15 @@ vec3 tone(vec3 v){
   v=mat3(1.19687900512017,-.0528968517574562,-.0529716355144438,-.0980208811401368,1.15190312990417,-.0980434501171241,-.0990297440797205,-.0989611768448433,1.15107367264116)*v;
   return clamp(v,0.,1.); }
 vec3 smp(vec2 uv){ return min(texture2D(uT,uv).rgb,vec3(60.)); }
+// Catmull-Rom enlargement (9 bilinear taps). Plain bilinear beats against fine ripples and prints a grid on the sea.
+vec3 big(vec2 uv){ vec2 p=uv/uPx, c=floor(p-.5)+.5, f=p-c, w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), w=w1+w2, a=(c-1.)*uPx, b=(c+w2/w)*uPx, e=(c+2.)*uPx;
+  #define CT(q) (min(texture2D(uT,q).rgb,vec3(60.)))
+  #define TM(x) ((x)/(1.+max((x).r,max((x).g,(x).b))))
+  vec3 r=(TM(CT(vec2(b.x,a.y)))*w.x*w0.y+TM(CT(vec2(a.x,b.y)))*w0.x*w.y+TM(CT(b))*w.x*w.y+TM(CT(vec2(e.x,b.y)))*w3.x*w.y+TM(CT(vec2(b.x,e.y)))*w.x*w3.y)/(w.x*w0.y+w0.x*w.y+w.x*w.y+w3.x*w.y+w.x*w3.y);
+  r=clamp(r,0.,.985); return r/(1.-max(r.r,max(r.g,r.b))); }
 void main(){
-  vec2 uv=vUv; vec3 c=smp(uv);
-  if(uFX>.5){ // edge AA on tonemap-ish luma
+  vec2 uv=vUv; vec3 c=uUp>.5?big(uv):smp(uv);
+  if(uFX>.5&&texture2D(uT,uv).a>.5){ // edge AA on tonemap-ish luma
     vec3 L=vec3(.3,.59,.11); 
     #define Lu(o) (dot(smp(uv+(o)*uPx),L))
     float m=dot(c,L),nw=Lu(vec2(-.5,-.5)),ne=Lu(vec2(.5,-.5)),sw=Lu(vec2(-.5,.5)),se=Lu(vec2(.5,.5));

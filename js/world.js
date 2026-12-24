@@ -87,6 +87,11 @@ void main(){
   vF=f; vI=uImgR.xy+f*uImgR.z; vRel=rel; gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }`;
 const T_FS = COMMON + /* glsl */`
+#ifdef REFLECT_HILLS
+#define WAVE_IT 3
+#else
+#define WAVE_IT 1
+#endif
 uniform sampler2D uImg,uGeo,uWave,uH,uOver; uniform vec4 uGeoR; uniform vec4 uRw[3]; uniform vec2 uRwW[3]; uniform float uWind;
 ${SEA}
 
@@ -115,7 +120,7 @@ vec3 runway(vec3 alb, vec2 p, float d){
   return alb; }
 void main(){
   float d=length(vRel); vec3 V=-vRel/d; vec3 wp=vRel+uCam; wp.y=vRel.y+uCam.y+dot(vRel.xz,vRel.xz)/(2.*RE);
-  vec4 t=texture(uImg,vI); vec3 alb=dec(t.rgb); float water=1.-smoothstep(.6,.8,t.a);
+  vec4 t=texture(uImg,vI); vec3 alb=dec(t.rgb); float water=(1.-smoothstep(.6,.8,t.a))*(1.-smoothstep(.10,.2,dot(alb,vec3(.33)))*step(300.,wp.y));   // bright pixels high up are ice, whatever the water mask says
   vec2 gt=(uGeoR.xy+vF*uGeoR.z+.5)/uGeoR.w; vec2 ng=texture(uGeo,gt).rg*2.-1.; vec3 n=normalize(vec3(ng.x,sqrt(max(.02,1.-dot(ng,ng))),ng.y));
   float sun=min(hillShadow(wp),cloudShadow(wp)); vec3 col; float wf=0.;
   if(water<.995){
@@ -131,7 +136,14 @@ void main(){
     if(d<9000.) alb=runway(alb,wp.xz,d);
     float sm=shadowMap(vRel,vec3(0.,1.,0.)); float ndl=max(dot(n,uSunDir),0.); float snow=smoothstep(.22,.45,lum);
     col=alb/PI*(uSunE*ndl*sun*sm+ambient(n)); 
-    col+=snow*uSunE*sun*pow(max(dot(n,normalize(V+uSunDir)),0.),30.)*.02;
+    // snow and ice: sky sheen at a glance, a broad sun gloss, tight highlights on wind-polished ice, and sparkle close up
+    float ice=snow*smoothstep(350.,900.,wp.y); col+=snow*(1.-ice)*uSunE*sun*pow(max(dot(n,normalize(V+uSunDir)),0.),30.)*.02;
+    if(ice>.01){ vec4 i1=texture(uNoise,wp.xz/311.), i2=texture(uNoise,wp.xz/43.); vec3 ni=normalize(n+vec3(i1.r-.5,0.,i1.b-.5)*.30+vec3(i2.r-.5,0.,i2.b-.5)*.22*k1); vec3 H=normalize(V+uSunDir); float nh=max(dot(ni,H),0.), nv=max(dot(ni,V),0.02), nl=max(dot(ni,uSunDir),0.), fr=.10+.90*pow(1.-max(dot(H,V),0.),5.);
+      float pol=smoothstep(.42,.62,i1.b*.6+i2.a*.25+smoothstep(.95,.7,n.y)*.2);
+      float a1=.11, d1=nh*nh*(a1-1.)+1., a3=.014, d3=nh*nh*(a3-1.)+1.; float g=a1/(PI*d1*d1)*.9+a3/(PI*d3*d3)*pol*.8;
+      vec3 R=reflect(-V,ni); R.y=abs(R.y)+.02; col+=ice*sky(normalize(R))*(.07+.80*pow(1.-nv,4.))*(.35+.65*pol);
+      col+=ice*min(uSunE*sun*sm*nl*g*(fr*1.8+.03)/(4.*max(nv*nl,.05)),uSunE*2.2);
+      if(d<2500.){ float s1=texture(uNoise,wp.xz/2.9+V.xz*.35).a*texture(uNoise,wp.zx/3.7-V.zx*.3).g; col+=ice*uSunE*sun*sm*nl*smoothstep(.52,.72,s1)*exp(-d/900.)*1.1*smoothstep(.5,.92,nh); } }
     // sunlight glowing through foliage when looking toward the sun
     col+=forest*alb*uSunE*sun*sm*pow(sat(dot(-V,uSunDir)),4.)*.22;
     // slightly wet dark edge by the shore
@@ -139,8 +151,8 @@ void main(){
     col+=rwLight*vec3(1.,.72,.35);
   } 
   if(water>.005){
-    vec2 p=wp.xz; float gl=uWind*seaGust(p); vec4 sw=sea(p,d,gl);
-    if(d<700.){ vec2 pd=V.xz/max(V.y,.10); float k=1.-smoothstep(350.,700.,d); for(int i=0;i<3;i++){ p=wp.xz+pd*clamp(sw.w,-1.2,1.2)*k; sw=sea(p,d,gl); } }          // waves have height: shift the look-up along the view ray
+    vec2 p=wp.xz; vec2 wr=seaWarp(p); float gl=uWind*seaGust(p,wr); vec4 sw=sea(p,wr,d,gl);
+    if(d<700.){ vec2 pd=V.xz/max(V.y,.10); float k=1.-smoothstep(350.,700.,d); for(int i=0;i<WAVE_IT;i++){ p=wp.xz+pd*clamp(sw.w,-1.2,1.2)*k; sw=sea(p,wr,d,gl); } }          // waves have height: shift the look-up along the view ray
     float f1=exp(-d/3800.),f2=exp(-d/1200.),f3=exp(-d/330.),f5=exp(-d/60.); vec2 sl=sw.xy;
     vec3 wn=normalize(vec3(-sl.x,1.,-sl.y)); vec3 dx=dFdx(wn),dy=dFdy(wn);
     float var_=(.0022+.0045*(1.-f1)+.0075*(1.-f2)+.0085*(1.-f3))*gl*gl+min(.18*(dot(dx,dx)+dot(dy,dy)),.02);                                                      // widen the highlight where waves are finer than a pixel
@@ -154,8 +166,9 @@ void main(){
     if(d<60000.){ vec3 rr=normalize(vec3(R.x,max(R.y*.8,.004),R.z)); float s=90.; for(int i=0;i<14;i++){ vec3 q=wp+rr*s; vec2 u=q.xz/163840.+.5; float h=textureLod(uH,u,0.).r; if(h>q.y+4.){ vec3 oa=dec(textureLod(uOver,u,0.).rgb); vec3 hc=oa/PI*(uSunE*.55*sat(dot(normalize(vec3(-rr.x,.7,-rr.z)),uSunDir)+.25)+uSkyE); vec3 T=exp(-airTau(10.,.02,s)); vec3 hz=sky(normalize(vec3(rr.x,.03,rr.z))); refl=mix(refl,hc*T+hz*(1.-T),smoothstep(0.,60.,h-q.y)); break; } s*=1.52; } }
     #endif
     float sm=shadowMap(vRel,vec3(0.,1.,0.));
-    float wl=dot(alb,vec3(.33)); vec3 ba=max(mix(vec3(wl),alb,.85)-vec3(.0045,.0055,.0085),vec3(.0012,.0028,.003)); vec3 body=ba*.8/PI*(uSunE*max(uSunDir.y,0.)*sun*mix(1.,sm,.5)+uSkyE);
-    body*=1.+(texture(uNoise,p/2300.).r-.5)*.25;
+    vec3 ow=dec(textureLod(uOver,wp.xz/163840.+.5,0.).rgb); vec3 wa=mix(alb,min(ow,alb*1.35+.002),smoothstep(.98,1.,water)); float wl=dot(wa,vec3(.33));       // the smooth regional colour: the detailed tiles carry compression blocks
+     vec3 ba=max(mix(vec3(wl),wa,.85)-vec3(.0045,.0055,.0085),vec3(.0012,.0028,.003)); vec3 body=ba*.8/PI*(uSunE*max(uSunDir.y,0.)*sun*mix(1.,sm,.5)+uSkyE);
+    body*=1.+(texture(uNoise,(p+wr*2.)*mat2(.7986,.6018,-.6018,.7986)/9100.).r-.5)*.3;
     body+=vec3(.004,.020,.019)*(uSunE*sun*sm*.16+uSkyE*.5)*smoothstep(.05,.9,sw.w)*(.35+pow(sat(dot(-V,uSunDir)*.5+.5),3.))*f2;                                    // light through the crests
     // sun glitter: GGX on the slope variance
     vec3 Hh=normalize(V+uSunDir); float nh=max(dot(wn,Hh),0.); float a2=max(var_*2.1,.00045); float den=nh*nh*(a2-1.)+1.; float D=a2/(PI*den*den);
@@ -166,7 +179,7 @@ void main(){
     float fo=smoothstep(.80,.95,texture(uNoise,p/vec2(38.,61.)+uTime*vec2(.006,.009)).r*.75+texture(uNoise,p/vec2(9.,17.)+uTime*.012).b*.45)*f1*smoothstep(.95,1.7,gl);
     if(d<900.){ float ff=texture(uNoise,p/5.3+uTime*.02).b*.55+texture(uNoise,p/1.7-uTime*.03).a*.45; fo=max(fo,smoothstep(.42,1.05,sw.w+ff*.55-.18)*smoothstep(.38,.62,ff)*(1.-smoothstep(300.,900.,d))*.8); }          // foam on the steepest crests
     float shore=smoothstep(.02,.5,1.-water)*smoothstep(.35,.75,texture(uNoise,p/17.+uTime*.013).r+.18*sin(uTime*.7+(p.x+p.y)*.05))*exp(-d/3000.);
-    wc=mix(wc,vec3(.62)/PI*(uSunE*max(uSunDir.y,.05)*sun+uSkyE),sat(fo*.55+shore*.5));
+    wc=mix(wc,vec3(.62)/PI*(uSunE*max(uSunDir.y,.22)*sun+uSkyE*1.3),sat(fo*.85+shore*.5));
     col=mix(col,wc,water); if(water>=.995) col=wc; wf=water*sat(Fr);
   }
   gl_FragColor=vec4(col,1.-wf);
@@ -405,7 +418,8 @@ export class World {
       const x = (s & 3) * 1280 + 640, z = (s >> 2) * 1280 + 640; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, (lo + hi) / 2, z), 930 + (hi - lo) / 2); const m = new THREE.Mesh(g, this.houseMat); m.position.set(c.ox, 0, c.oz); m.userData = { house: true, x: c.ox + x, z: c.oz + z }; m.visible = false; this.scene.add(m); c.meshes.push(m); }
     if (np) { const cnt = u16(np), ht = u16(np), bs = u16(np), col = u16(np); u16(np); const vx = u16(nv), vz = u16(nv), V = c.V = new Float32Array(nv * 2); for (let a = 0; a < nv; a++) { V[a * 2] = vx[a] / 11.5 - 200; V[a * 2 + 1] = vz[a] / 11.5 - 200; }
       let tv = 0; for (let a = 0; a < np; a++) tv += cnt[a] * 5; const P = new Float32Array(tv * 3), A = new Float32Array(tv * 4), B = new Float32Array(tv * 2), I = []; let v = 0, s = 0; c.grid = new Map(); let hi = 0, lo = 1e9; const put = (x, y, z, u, r, h, b0, cl, sd) => { P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z; A[v * 4] = u; A[v * 4 + 1] = r; A[v * 4 + 2] = h; A[v * 4 + 3] = b0; B[v * 2] = cl; B[v * 2 + 1] = sd; return v++; };
-      let t0 = performance.now(); for (let a = 0; a < np; a++) { const n = cnt[a], h = ht[a] / 10, b0 = bs[a] / 10, y1 = b0 + h, sd = ((V[s * 2] * 12.9898 + V[s * 2 + 1] * 78.233) * 43.7585 % 1 + 1) % 1; let u = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; const ring = []; hi = Math.max(hi, y1); lo = Math.min(lo, b0);
+      let t0 = performance.now(); for (let a = 0; a < np; a++) { const n = cnt[a]; if (bs[a] > 16500) { s += n; continue; }          // map errors: nothing is built on the glaciers above 1,650 m
+        const h = ht[a] / 10, b0 = bs[a] / 10, y1 = b0 + h, sd = ((V[s * 2] * 12.9898 + V[s * 2 + 1] * 78.233) * 43.7585 % 1 + 1) % 1; let u = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; const ring = []; hi = Math.max(hi, y1); lo = Math.min(lo, b0);
         for (let e = 0; e < n; e++) { const p = s + e, q = s + (e + 1) % n, ax = V[p * 2], az = V[p * 2 + 1], bx = V[q * 2], bz = V[q * 2 + 1], l = Math.hypot(bx - ax, bz - az), i0 = put(ax, b0 - 5, az, u, 0, h, b0, col[a], sd); put(bx, b0 - 5, bz, u + l, 0, h, b0, col[a], sd); put(bx, y1, bz, u + l, 0, h, b0, col[a], sd); put(ax, y1, az, u, 0, h, b0, col[a], sd); u += l; I.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3); ring.push(new THREE.Vector2(ax, az)); x0 = Math.min(x0, ax); x1 = Math.max(x1, ax); z0 = Math.min(z0, az); z1 = Math.max(z1, az); }
         const r0 = v; for (const w of ring) put(w.x, y1, w.y, 0, 1, h, b0, col[a], sd); for (const t of THREE.ShapeUtils.triangulateShape(ring, [])) I.push(r0 + t[0], r0 + t[2], r0 + t[1]);
         const rec = { s, n, y: y1 }; for (let gx = Math.floor(x0 / 80); gx <= Math.floor(x1 / 80); gx++) for (let gz = Math.floor(z0 / 80); gz <= Math.floor(z1 / 80); gz++) { const kk = gx * 1000 + gz; let l = c.grid.get(kk); if (!l) c.grid.set(kk, l = []); l.push(rec); } s += n;

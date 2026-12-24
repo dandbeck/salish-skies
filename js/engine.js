@@ -1,5 +1,6 @@
 // Frame pipeline: opaque HDR -> volumetrics -> air/cloud composite -> effects -> cockpit -> bloom -> tonemap.
 import * as THREE from 'three';
+import { bakeSea } from './sea-bake.js';
 import { COMMON, FSQ, SKY_LUT, NOISE3, NOISE2, SHADE_H, CLOUDS, RESOLVE, COMPOSITE, DOWN, UP, FINAL } from './shaders.js';
 
 export const QUALITY = {
@@ -32,7 +33,7 @@ export class Engine {
     this.mRes = m(RESOLVE, { uCur: v(null), uAux: v(null), uHist: v(null), uHistAux: v(null), uInvPR: this.uInv, uPrevVP: M4(), uDCam: v(new V3()), uRes: V2(), uReset: v(1) });
     this.mComp = m(COMMON + COMPOSITE, { ...U, uColor: v(null), uDepth: v(null), uCl: v(null), uClAux: v(null), uInvPR: this.uInv, uNF: this.uNF, uLRes: V2(), uSunDisc: v(1), uPR: M4() }, q.hillReflect ? { SSR: 1 } : {});
     this.mDown = m(DOWN, { uT: v(null), uCk: v(null), uCkOn: v(0), uPx: V2(), uFirst: v(0) }); this.mUp = m(UP, { uT: v(null), uB: v(null), uPx: V2(), uK: v(1) });
-    this.mFinal = m(FINAL, { uT: v(null), uBloom: v(null), uCk: v(null), uCkOn: v(0), uDepth: v(null), uCl: v(null), uPx: V2(), uSunUV: V2(), uExp: v(1), uFX: v(q.samples ? 0 : 1), uTime: v(0), uSunVis: v(0), uG: v(.012), uAspect: v(1), uHit: v(0), uSunCol: v(new V3()) });
+    this.mFinal = m(FINAL, { uT: v(null), uBloom: v(null), uCk: v(null), uCkOn: v(0), uDepth: v(null), uCl: v(null), uPx: V2(), uSunUV: V2(), uExp: v(1), uFX: v(q.samples ? 0 : 1), uUp: v(0), uTime: v(0), uSunVis: v(0), uG: v(.012), uAspect: v(1), uHit: v(0), uSunCol: v(new V3()) });
     this.bakeNoise(); this.skyRT = new THREE.WebGLRenderTarget(256, 128, { type: HF, depthBuffer: false }); this.skyRT.texture.wrapS = THREE.RepeatWrapping; U.uSky.value = this.skyRT.texture;
     this.shadeRT = new THREE.WebGLRenderTarget(1024, 1024, { type: HF, format: THREE.RGBAFormat, depthBuffer: false }); U.uShadeH.value = this.shadeRT.texture;
     if (q.shadows) { const d = new THREE.DepthTexture(2048, 2048, THREE.UnsignedIntType); d.minFilter = d.magFilter = THREE.NearestFilter; this.smRT = new THREE.WebGLRenderTarget(2048, 2048, { depthTexture: d }); U.uSM.value = d; this.smCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 6000); }
@@ -45,7 +46,7 @@ export class Engine {
     const n = this.qn === 'low' ? 48 : 80, rt = new THREE.WebGL3DRenderTarget(n, n, n, { depthBuffer: false }); const t = rt.texture; t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter;
     const m = new THREE.ShaderMaterial({ vertexShader: FSQ, fragmentShader: NOISE3, uniforms: { uZ: { value: 0 } }, depthTest: false }); for (let i = 0; i < n; i++) { m.uniforms.uZ.value = (i + .5) / n; this.pass(m, rt, i); } this.mCloud.uniforms.uN3.value = t;
     const m2 = new THREE.ShaderMaterial({ vertexShader: FSQ, fragmentShader: NOISE2, uniforms: { uMode: { value: 0 } }, depthTest: false });
-    ['uWeather', 'uNoise', 'uWave'].forEach((k, i) => { const s = i === 1 ? 256 : 512, r = new THREE.WebGLRenderTarget(s, s, { ...(i === 2 && this.maxHF ? { type: THREE.HalfFloatType } : {}), depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, anisotropy: i === 2 ? 8 : i ? 4 : 1 }); r.texture.wrapS = r.texture.wrapT = THREE.RepeatWrapping; m2.uniforms.uMode.value = i; this.pass(m2, r); this.u[k].value = r.texture; });
+    ['uWeather', 'uNoise', 'uWave'].forEach((k, i) => { if (i === 2) { this.u[k].value = this.seaTex(); return; } const s = i === 1 ? 256 : 512, r = new THREE.WebGLRenderTarget(s, s, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, anisotropy: i ? 4 : 1 }); r.texture.wrapS = r.texture.wrapT = THREE.RepeatWrapping; m2.uniforms.uMode.value = i; this.pass(m2, r); this.u[k].value = r.texture; });
   }
   setTime(name, cover) {
     const t = this.time = { ...TIMES[name] }; if (cover != null) t.cover = cover; const a = t.az * Math.PI / 180, e = t.el * Math.PI / 180, U = this.u; U.uSunDir.value.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)); U.uCover.value = t.cover; U.uMie.value = t.mie; this.exposure = t.exp;
@@ -65,6 +66,10 @@ export class Engine {
   }
   resize(w, h, dpr) {
     this.vw = w; this.vh = h; this.dpr = Math.min(dpr, this.q.dpr); this.alloc();
+  }
+  seaTex() {
+    const n = this.qn === 'low' ? 256 : 512, f = bakeSea(n), F = THREE.DataUtils.toHalfFloat, d = new Uint16Array(n * n * 4), one = F(1); for (let i = 0; i < n * n; i++) { d[i * 4] = F(f.gx[i] * .009 + .5); d[i * 4 + 1] = F(f.gy[i] * .009 + .5); d[i * 4 + 2] = F(f.h[i] * .18 + .5); d[i * 4 + 3] = one; }
+    const t = new THREE.DataTexture(d, n, n, THREE.RGBAFormat, THREE.HalfFloatType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = n > 256 ? 8 : 4; t.needsUpdate = true; return t;
   }
   alloc() {
     const q = this.q, pr = this.dpr * this.scale; this.r.setPixelRatio(1); this.r.setSize(Math.max(2, Math.round(this.vw * this.dpr)), Math.max(2, Math.round(this.vh * this.dpr)), false);
@@ -95,7 +100,7 @@ export class Engine {
     if (cockpit) { const k = this.cockCam; k.fov = cam.fov; k.aspect = cam.aspect; k.quaternion.copy(cam.quaternion); k.updateProjectionMatrix(); r.setRenderTarget(this.ck); r.setClearColor(0, 0); r.clear(); r.render(this.cockpitScene, k); r.setClearColor(0, 1); } // own full-resolution, multisampled layer
     // bloom
     let src = this.comp.texture, sw = this.W, sh = this.H_; this.blo.forEach((b, i) => { const d = this.mDown.uniforms; d.uT.value = src; d.uPx.value.set(1 / sw, 1 / sh); d.uFirst.value = i ? 0 : 1; d.uCk.value = this.ck.texture; d.uCkOn.value = cockpit ? 1 : 0; this.pass(this.mDown, b[0]); src = b[0].texture; sw = b[0].width; sh = b[0].height; }); for (let i = this.blo.length - 2; i >= 0; i--) { const p = this.mUp.uniforms; p.uT.value = src; p.uB.value = this.blo[i][0].texture; p.uPx.value.set(1 / sw, 1 / sh); this.pass(this.mUp, this.blo[i][1]); src = this.blo[i][1].texture; sw = this.blo[i][1].width; sh = this.blo[i][1].height; }
-    const f = this.mFinal.uniforms, sp = u.uSunDir.value.clone().applyMatrix4(rot), vis = sp.z < 0; f.uT.value = this.comp.texture; f.uBloom.value = src; f.uCk.value = this.ck.texture; f.uCkOn.value = cockpit ? 1 : 0; f.uDepth.value = depth; f.uCl.value = this.hA.textures[0]; f.uPx.value.set(1 / this.W, 1 / this.H_); f.uExp.value = this.exposure; f.uTime.value = u.uTime.value % 10; f.uHit.value = hit; f.uAspect.value = cam.aspect;
+    const f = this.mFinal.uniforms, sp = u.uSunDir.value.clone().applyMatrix4(rot), vis = sp.z < 0; f.uT.value = this.comp.texture; f.uBloom.value = src; f.uCk.value = this.ck.texture; f.uCkOn.value = cockpit ? 1 : 0; f.uDepth.value = depth; f.uCl.value = this.hA.textures[0]; f.uPx.value.set(1 / this.W, 1 / this.H_); f.uExp.value = this.exposure; f.uUp.value = this.scale < .99 ? 1 : 0; f.uTime.value = u.uTime.value % 10; f.uHit.value = hit; f.uAspect.value = cam.aspect;
     if (vis) { sp.applyMatrix4(cam.projectionMatrix); f.uSunUV.value.set(sp.x * .5 + .5, sp.y * .5 + .5); f.uSunVis.value = Math.abs(sp.x) < 1 && Math.abs(sp.y) < 1 && u.uSunDir.value.y > 0 ? 1 : 0; const e = u.uSunE.value; f.uSunCol.value.copy(e).multiplyScalar(.10); } else f.uSunVis.value = 0; this.pass(this.mFinal, null);
   }
   adapt(ms) { // keep frame rate by trading resolution
