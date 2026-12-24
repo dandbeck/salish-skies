@@ -128,7 +128,7 @@ export class GameAudio {
     const gam = ctx.createGain(); gam.gain.value = 0.6; gam.connect(this.growlF);
     this.gr1 = this._osc('sawtooth', 360, 0.8, gam); this.gr2 = this._osc('square', 27, 0.55, gam.gain);
     this.tone = cue(); this._osc('sine', 1240, 0.8, this.tone); this._osc('sine', 2480, 0.12, this.tone);
-    this.warn = cue(); const wF = this._filter('lowpass', 2600, 0.5); wF.connect(this.warn); this.wa = this._osc('square', 1500, 0.5, wF);
+    this.wTone = cue(); const wF = this._filter('lowpass', 2600, 0.5); wF.connect(this.wTone); this.wa = this._osc('square', 1500, 0.5, wF);
     this.wLfo = this._osc('square', 6, 320, this.wa.o.frequency);
     this.horn = cue(); const hF = this._filter('bandpass', 1150, 1.4); hF.connect(this.horn); this.hr = this._osc('sawtooth', 455, 0.8, hF); this._osc('sine', 5.3, 7, this.hr.o.frequency);
     this.static = this._bed(this.white, 'bandpass', 1700, 0.9, 1.1, this.bus);       // radio carrier hiss
@@ -257,7 +257,7 @@ export class GameAudio {
     this._set(this.tone.gain, lock >= 1 ? 0.075 : 0, 0.012);
     let md = 1e9; const inc = live && sim.incoming;
     if (inc) for (let i = 0; i < inc.length; i++) { const m = inc[i]; if (m && m.pos && m.alive !== false) md = Math.min(md, Math.hypot(m.pos.x - p.pos.x, m.pos.y - p.pos.y, m.pos.z - p.pos.z)); }
-    this._set(this.warn.gain, md < 1e8 ? 0.10 : 0, 0.015); this._set(this.wLfo.o.frequency, clamp(14 - md / 300, 4.5, 14), 0.05);
+    this._set(this.wTone.gain, md < 1e8 ? 0.10 : 0, 0.015); this._set(this.wLfo.o.frequency, clamp(14 - md / 300, 4.5, 14), 0.05);
     const st = live && !gnd ? fin(p.stall) : 0;
     if (live && !cess && !p.onGround) { if (this.pull) this.warn('pull', 2.4); else if (p.stall > 0.5) this.warn('stall', 5); else if (p.g > 8.6) this.warn('overg', 5); }
     this._stallOn = st > (this._stallOn ? 0.25 : 0.4);
