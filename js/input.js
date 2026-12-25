@@ -422,6 +422,8 @@ export class Input {
   }
 
   // ---- gamepad ---------------------------------------------------------------------------------
+  /** Labels of the controls that fire and switch weapons, for whichever device is in use. */
+  get weaponKeys() { return !this._padSeen ? ['M', 'Z'] : this._padStd ? [this._padPS ? '✕' : 'A', 'D-pad ↑'] : ['Button 2', 'Button 6']; }
   _pollPad(dt) {
     const g = this._pad;
     if (!this._padSeen && (this._padTimer -= dt) > 0) return;
@@ -430,7 +432,7 @@ export class Input {
     try { const l = navigator.getGamepads ? navigator.getGamepads() : []; for (let i = 0; i < l.length; i++) if (l[i] && l[i].connected) { pad = l[i]; break; } } catch (e) { /* blocked */ }
     g.p = g.r = g.y = g.thr = 0; g.fire = g.brake = false;
     if (!pad) { this._padSeen = false; return; }
-    this._padSeen = true;
+    this._padSeen = true; this._padStd = pad.mapping === 'standard'; this._padPS = /054c|playstation|dualsense|dualshock/i.test(pad.id || '');
     const b = pad.buttons, ax = pad.axes, prev = this._padPrev;
     const val = (i) => (b[i] ? b[i].value : 0), held = (i) => !!b[i] && (b[i].pressed || b[i].value > 0.35);
     const hit = (i) => { const h = held(i), r = h && !prev[i]; prev[i] = h; return r; };
@@ -451,7 +453,7 @@ export class Input {
     } else {
       g.fire = held(0);
       if (hit(1)) this._edge('missile'); if (hit(2)) this._edge('flare'); if (hit(3)) this._edge('cycleTarget');
-      if (hit(4)) this._emit('camera'); if (hit(9)) this._emit('pause');
+      if (hit(4)) this._emit('camera'); if (hit(5) && this.armed) this._edge('weapon'); if (hit(9)) this._emit('pause');
     }
   }
 

@@ -179,4 +179,13 @@ for (const diff of ['easy', 'normal', 'ace']) for (let tries = 1, won = false; t
   run(s, c, 330, () => { const p = s.player; c.pitch = c.roll = 0; c.throttle = 1; if (p.onGround) c.pitch = p.speed > 74 ? 0.7 : 0; else if (p.agl < 150 && s.mission.phase === 'takeoff') c.pitch = p.pitch < 0.25 ? 0.25 : 0; else { pt.set(p.pos.x + 8000 * Math.sin(s.time / 20), 3000, p.pos.z + 8000 * Math.cos(s.time / 20)); if (p.pos.x < 0) pt.x = 20000; pilot(s, c, { point: pt, thr: 0.8 }); } });
   check('scramble bomber reaches city = failure', end === 'failure' && /Vancouver/.test(s.mission.reason) && s.player.alive, `${end} at ${f1(at)} s: ${s.mission.reason}`);
 }
+for (const [diff, lo, hi] of [['easy', 540, 800], ['normal', 330, 500], ['ace', 200, 300]]) { // time to win the fight: nobody is shot down
+  const s = new Sim(coast), pt = new Vector3(); let end = 0, eng = 0, R = 0, m0 = -1; s.on('missionEnd', () => { end = s.time; }); s.on('phase', (p) => { if (p === 'engage') { eng = s.time; m0 = s.mission.margin; R = Math.min(...s.mission.escorts.map((e) => e.pos.distanceTo(s.player.pos))); } });
+  s.start({ mode: 'scramble', aircraft: 'jet', spawn: { ...YVR, y: 4, heading: 262 * DEG, onGround: true }, difficulty: diff }); s._damage = () => {}; const c = ctl();
+  for (let i = 0; i < 60000 && !end; i++) {
+    const p = s.player, m = s.mission; c.pitch = c.roll = 0; c.throttle = m.phase === 'canopy' ? 0 : 1; if (p.onGround) c.pitch = p.speed > 74 ? 0.7 : 0; else if (m.phase === 'takeoff' || p.agl < 150) c.pitch = p.pitch < 0.25 ? 0.25 : 0;
+    else pilot(s, c, { hold: true, point: /vector|identify/.test(m.phase) ? m.waypoint.pos : pt.set(10000 + 8000 * Math.sin(s.time / 20), 4000, 10000 + 8000 * Math.cos(s.time / 20)), thr: 1 }); c.fire = c.missile = false; s.update(1 / 60, c);
+  }
+  check(`scramble ${diff} time to fight`, end - eng > lo && end - eng < hi && m0 > 5000 && (diff === 'ace' || R > 2500), `${f1(end - eng)} s, escorts ${f1(R / 1000)} km away at weapons free`);
+}
 console.log(`${fails ? fails + ' FAILED' : 'ALL PASS'} in ${f1((performance.now() - T0) / 1000)} s`); process.exit(fails ? 1 : 0);

@@ -7,6 +7,14 @@ import { seconds } from './voice-lines.js';
 const CITY = { x: -20700, z: -32080 };
 const FAIL_R = 9000, START_R = 38000, ALT = 5500, CANOPY_T = 6;
 const V1 = 'Viper 1', SC = 'Sidecar', TW = 'Vancouver Tower', BR = 'Bear lead';
+// Per difficulty: range at which the intruders are identified (m), how hard the Bears weave once the shooting starts
+// (rad), how many two-minute holding circles they fly before pressing on, and seconds before the first escort may fire, plus the step to the next one.
+const LAP = 120;
+const PACE = {
+  easy:   { id: 11000, call: 17000, laps: 3, weave: 1.5, hold: 16, step: 12 },
+  normal: { id: 11000, call: 17000, laps: 1, weave: 1.2, hold: 11, step: 8 },
+  ace:    { id: 4000, call: 14000, laps: 0, weave: 1.75, hold: 7, step: 5 },
+};
 const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 const DIGIT = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];
 const spell = (n, w) => String(Math.round(n)).padStart(w, '0').split('').map((c) => DIGIT[+c]).join(' ');
@@ -59,6 +67,12 @@ export class Mission {
     }
     this.waypoint = this._wp; this._wp.label = 'BOGEYS';
   }
+  _goal() { const n = this._count(this.escorts); return `Shoot down ${n === 1 ? 'the last escort' : n + ' escorts'}. The bombers will then turn back`; }
+  /** Metres the closest bomber still has to fly before the mission is lost; -1 when that no longer matters. */
+  get margin() {
+    if (this.result || !/vector|identify|engage/.test(this.phase)) return -1; let d = 1e9;
+    for (const b of this.bombers) if (b.alive) d = Math.min(d, Math.hypot(b.pos.x - CITY.x, b.pos.z - CITY.z) - FAIL_R); return d < 1e9 ? Math.max(0, d) : -1;
+  }
   _hot() { return this.phase === 'engage' || this.phase === 'turnback' || this.phase === 'rtb'; }
   _count(list) { let n = 0; for (let i = 0; i < list.length; i++) if (list[i].alive && list[i].role) n++; return n; }
   _nearest(list) { let b = null, bd = 1e18; for (const p of list) if (p.alive) { const d = p.pos.distanceToSquared(this.sim.player.pos); if (d < bd) { bd = d; b = p; } } return b; }
@@ -70,11 +84,13 @@ export class Mission {
       a.g = 1.7;
       const away = this.phase === 'turnback' || this.phase === 'rtb', lead = this.bombers[0];
       // under attack the Bears slow down and weave, which buys the player time
-      const weave = this.phase === 'engage' ? (s.difficulty === 'normal' ? 1.2 : s.difficulty === 'ace' ? 1.75 : 1.5) * Math.sin(this.t * 0.11) : 0;
+      const pc = PACE[s.difficulty], circ = pc.laps * LAP, hold = this.phase === 'engage' && this.t < circ;
+      const weave = this.phase === 'engage' && !hold ? pc.weave * Math.sin((this.t - circ) * 0.11) : 0;
       if (away) flyPath(p, p.pos.x - 20000, 7000, p.pos.z + 3000 + a.slot * 3000, 190, false, 0.05);
       else {
         const cx = CITY.x - p.pos.x, cz = CITY.z - p.pos.z, cw = Math.cos(weave), sw = Math.sin(weave);
         let x = p.pos.x + cx * cw - cz * sw, z = p.pos.z + cx * sw + cz * cw;
+        if (hold) { const h = this._holdH + this.t / LAP * 2 * Math.PI; x = p.pos.x + Math.sin(h) * 9000; z = p.pos.z - Math.cos(h) * 9000; }
         if (p !== lead && lead.alive) { x = lead.pos.x + lead.ax[0] * 380 + lead.ax[6] * 2500; z = lead.pos.z + lead.ax[2] * 380 + lead.ax[8] * 2500; }
         const back = p !== lead && lead.alive ? clamp((lead.pos.x - p.pos.x) * lead.ax[6] + (lead.pos.z - p.pos.z) * lead.ax[8] - 320, -400, 400) * 0.05 : 0;
         flyPath(p, x, ALT + a.slot * 60, z, (this.phase === 'engage' ? 118 : 165) + back, false, 0.05);
@@ -107,10 +123,12 @@ export class Mission {
 
   _engage(early) {
     if (this._hot() || this.result) return;
-    for (const p of this.escorts) { p.hostile = true; p.ai.mode = 'attack'; p.ai.mslCd = 7 + p.ai.slot * 5; }
+    const pc = PACE[this.sim.difficulty];
+    const lead = this.bombers[0]; this._holdH = lead ? lead.heading : 0;
+    for (const p of this.escorts) { p.hostile = true; p.ai.mode = 'attack'; p.ai.mslCd = pc.hold + p.ai.slot * pc.step; }
     for (const p of this.bombers) p.hostile = true;
     if (!this.stats.mergeTime) this.stats.mergeTime = this.stats.time;
-    this._set('engage', 'Splash the escorts'); this._q.length = 0;
+    this._set('engage', this._goal()); this._q.length = 0;
     if (early) this.say(0.2, SC, 'Viper 1, shots fired! They are turning hot. Weapons free.');
     else { this.say(0.2, V1, 'Flankers breaking hot! Viper 1 is defending.'); this.say(2.8, SC, 'Viper 1, declared hostile. Weapons free, weapons free.'); }
     this.say(7, SC, 'Keep those Bears away from the city.');
@@ -184,8 +202,8 @@ export class Mission {
           if (this.t < 6) this.say(0, SC, `Bogeys bearing ${spell(Math.round(b / 10) * 10 % 360 || 360, 3)},`, miles, 'angels eighteen. Stay in burner.');
           else this.say(0, SC, `Bogeys ${COMPASS[Math.round(b / 45) % 8]},`, miles, 'still hot.');
         }
-        if (R < 14000 && !this._warnT) { this._warnT = 1; this.say(0, V1, 'Radar contact. Two big, with company.'); this.say(3, SC, 'Identify only, Viper 1. Weapons hold.'); }
-        if (R < 4000) {
+        if (R < PACE[s.difficulty].call && !this._warnT) { this._warnT = 1; this.say(0, V1, 'Radar contact. Two big, with company.'); this.say(3, SC, 'Identify only, Viper 1. Weapons hold.'); }
+        if (R < PACE[s.difficulty].id) {
           this.stats.mergeTime = this.stats.time; this._set('identify', 'Identify the aircraft'); this._q.length = 0;
           this.say(0.3, V1, 'Visual ID, Tu-95 Bear. Two of them, Flankers on the wing.');
           this.say(3.4, V1, 'Russian aircraft, you are in Canadian airspace. Turn west now.');
@@ -194,7 +212,7 @@ export class Mission {
         break;
       case 'identify': if (this.t > 8.5 && (this.t > 17 || (!this._q.length && this._gap < 0.4))) this._engage(false); break;   // let the warning be heard out
       case 'engage':
-        this.objective = this._count(this.escorts) ? 'Splash the escorts' : this.objective;
+        this.objective = this._count(this.escorts) ? this._goal() : this.objective;
         if (!this._count(this.escorts) && this.t > 1) {
           const left = this._count(this.bombers); this._set('turnback', left ? 'Bears are turning back' : 'Airspace clear');
           if (left) this.say(3.2, BR, 'Bear lead, turning west. We are leaving.');

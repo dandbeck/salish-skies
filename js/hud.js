@@ -1,6 +1,6 @@
 // Canvas 2D head-up display. World points are projected with the real camera, so symbols sit on what they mark.
 
-import { WEAPONS } from './sim-weapons.js';
+import { WEAPONS, ORDER } from './sim-weapons.js';
 import { HornetHud } from './hud-hornet.js';
 
 const KT = 1.94384, FT = 3.28084, NM = 1852, D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -167,7 +167,7 @@ export class Hud {
     if (this._ouch > 0) this._damageFlash(dt);
     if (ck && !ga && alive) {                            // inside the Hornet only what the pilot would see: HUD, helmet, displays
       (this._hornet ||= new HornetHud(this)).draw(sim, p, combiner, dt, touch);
-      if (touch) this._radar(sim, p, landmarks, ga, col, touch, dt);
+      this._radar(sim, p, landmarks, ga, col, touch, dt); if (!touch) this._status(sim, p, ga, touch, col, input);   // same radar and stores as the outside views
       this._comms(sim, dt); this._hitMarks(dt, nose ? nx : L.cx, nose ? ny : L.cy);
       const ms = input && input.mouseStick; if (ms && ms.active) this._stick(ms);
       return;
@@ -183,7 +183,7 @@ export class Hud {
     if (!ga && alive) { this._contacts(sim, p, nose && glass, nx, ny); this._threat(sim, p); }
     else this._traffic(sim, p);
     this._radar(sim, p, landmarks, ga, col, touch, dt);
-    this._status(sim, p, ga, touch, col);
+    this._status(sim, p, ga, touch, col, input);
     if (alive) this._cues(sim, p, ga);
     this._comms(sim, dt);
     this._hitMarks(dt, nose ? nx : L.cx, nose ? ny : L.cy);
@@ -483,7 +483,7 @@ export class Hud {
     let k = 0; while (k < 4 && RADAR_STEPS[k] < near * 1.12) k++;
     if (this._zoom === 1) k = Math.max(0, k - 1); else if (this._zoom === 2) k = Math.min(4, k + 1);
     this._rr += (RADAR_STEPS[k] - this._rr) * (1 - Math.exp(-dt * 4)); const sc = (R - 5) / this._rr;
-    c.beginPath(); c.arc(x, y, R, 0, 7); c.fillStyle = 'rgba(6,20,22,.40)'; c.fill(); this._ink(col, 1);
+    c.beginPath(); c.arc(x, y, R, 0, 7); c.fillStyle = L.cockpit ? 'rgba(4,14,16,.80)' : 'rgba(6,20,22,.40)'; c.fill(); this._ink(col, 1);
     c.globalAlpha = 0.3; c.beginPath(); c.arc(x, y, R / 2, 0, 7); c.moveTo(x, y); c.lineTo(x - R * 0.64, y - R * 0.77); c.moveTo(x, y); c.lineTo(x + R * 0.64, y - R * 0.77); c.lineWidth = 1; c.strokeStyle = col; c.stroke(); c.globalAlpha = 1;
     const put = (P) => { const dx = P.x - p.pos.x, dz = P.z - p.pos.z; let rx = (dx * ch + dz * sh) * sc, ry = (-dx * sh + dz * ch) * sc; const d = Math.hypot(rx, ry), o = d > R - 5; if (o) { rx *= (R - 5) / d; ry *= (R - 5) / d; } this.rx = x + rx; this.ry = y + ry; return !o; };
     if (marks) { c.fillStyle = 'rgba(244,250,247,.62)'; for (let i = 0; i < marks.length; i++) if (put(marks[i])) c.fillRect(this.rx - 1, this.ry - 1, 2, 2); }
@@ -501,14 +501,23 @@ export class Hud {
     this._text(lb, touch ? x : x + R * 0.98, touch ? y + R + 9 : y + R * 0.94, Math.max(11, L.f1 * 0.85), col, touch ? 'center' : 'left');
   }
 
-  _status(sim, p, ga, touch, col) {
+  _status(sim, p, ga, touch, col, input) {
     const c = this.ctx, L = this.L, S = this.safe, hp = clamp(fin(p.health, 1), 0, 1), hc = hp > 0.6 ? col : hp > 0.3 ? AMBER : RED;
     if (!touch) {                                        // desktop: stores bottom right, score top right
       const x = this.w - S.r - 24; let y = this.h - S.b - 28; const lh = L.f2 * 1.55, bw = 96 * L.u;
       if (!ga) {
         const row = (n, v, cl) => { this._text(n, x - 62 * L.u, y, L.f1, cl, 'right'); this._text(v, x, y, L.f3, cl, 'right'); y -= lh; };
-        row('FLARES', String(fin(p.flares)), p.flares > 0 ? col : AMBER); row(p.wpn ? WEAPONS[p.wpn].name.toUpperCase() : 'MISSILES', String(fin(p.missiles)), p.missiles > 0 ? (sim.lock >= 1 ? RED : col) : AMBER);
-        row('GUN', String(Math.round(fin(p.ammo))), p.ammo > 60 ? col : AMBER);
+        const sm = L.f1 * 1.55, W = 218 * L.u, H = lh * 2 + (p.stores ? sm * ORDER.length + L.f1 * 4 : lh) + L.f1 * 3.4;
+        if (L.cockpit) this._plate(x - W + 12, y - H + lh * 0.8, W, H, 7);
+        row('FLARES', String(fin(p.flares)), p.flares > 0 ? col : AMBER); row('GUN', String(Math.round(fin(p.ammo))), p.ammo > 60 ? col : AMBER);
+        if (p.stores) {                                  // every weapon carried, the selected one boxed, and which buttons work them
+          y -= L.f1 * 0.2; for (let i = ORDER.length - 1; i >= 0; i--) {
+            const k = ORDER[i], on = k === p.wpn, n = fin(p.stores[k]), cl = !n ? AMBER : on ? (sim.lock >= 1 ? RED : col) : WHITE;
+            if (on) { c.beginPath(); c.rect(x - W + 24, y - sm / 2, W - 18, sm); c.fillStyle = 'rgba(61,255,120,.16)'; c.fill(); this._ink(cl, 1.2); }
+            c.globalAlpha = on ? 1 : 0.72; this._text(WEAPONS[k].name.toUpperCase(), x - 38 * L.u, y, L.f1, cl, 'right'); this._text(String(n), x, y, on ? L.f2 * 1.1 : L.f1, cl, 'right'); c.globalAlpha = 1; y -= sm;
+          }
+          const [f, s] = input && input.weaponKeys || ['M', 'Z']; y -= L.f1 * 0.25; this._text(`${f} fire   ${s} next`, x, y, L.f1 * 0.95, WHITE, 'right', true); y -= L.f1 * 1.9;
+        } else row('MISSILES', String(fin(p.missiles)), p.missiles > 0 ? (sim.lock >= 1 ? RED : col) : AMBER);
       }
       if (!ga || hp < 0.995) {
         c.beginPath(); c.moveTo(x - bw, y + 2); c.lineTo(x, y + 2); c.lineWidth = 6; c.strokeStyle = DARK; c.stroke();
@@ -552,8 +561,10 @@ export class Hud {
     O.t += dt;
     if (ob) {
       const k = clamp(O.t / 0.35, 0, 1), hot = O.t < 5; c.globalAlpha = k * (hot ? 1 : 0.82);
-      this._plate(cx - O.w / 2 - 11, y - L.f2, O.w + 22, O.lines.length * L.f2 * 1.3 + L.f2 * 0.7, 6);
+      const mg = sim.mission.margin, far = mg >= 0 ? 'Bombers ' + this._range(mg) + ' from the city limit' : ''; let W = O.w; if (far) { this._setFont(L.f1, true); W = Math.max(W, c.measureText(far).width); }
+      this._plate(cx - W / 2 - 11, y - L.f2, W + 22, (O.lines.length + (far ? 1 : 0)) * L.f2 * 1.3 + L.f2 * 0.7, 6);
       for (let i = 0; i < O.lines.length; i++) { this._text(O.lines[i], cx, y, L.f2, hot ? AMBER : WHITE, 'center', true); y += L.f2 * 1.3; }
+      if (far) { this._text(far, cx, y, L.f1, mg < 6000 ? RED : WHITE, 'center', true); y += L.f2 * 1.3; }
       c.globalAlpha = 1; y += 4;
     }
     // radio subtitles: bottom centre on desktop, under the objective on touch where thumbs own the bottom

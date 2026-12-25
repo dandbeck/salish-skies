@@ -56,8 +56,8 @@ Phases:
 1. `canopy` (~6 s): engines spooling at idle, canopy goes 0->1, flight controls respond visually but brakes locked. Radio calls. Any fire/throttle press may skip.
 2. `takeoff`: objective "Light the afterburners"; ends when airborne above 60 m. Gear auto-raises.
 3. `vector`: waypoint tracks bogeys, which start ~38 km out to the W/SW over Vancouver Island's side at ~5500 m inbound for Vancouver: 2 Tu-95 bombers (kind 'bear', team 1, slow, no weapons but tail gun) with 2 Su-35 escorts (kind 'bandit'; 4 on ace, weaker on easy) in formation. Before hostilities they are `hostile:false` (HUD shows yellow "unknown"), and cannot be locked by missiles.
-4. `identify`: within ~4 km of a bomber: "visual ID, Tu-95 Bear", warning given on guard.
-5. `engage`: escorts turn hostile (`hostile:true`, red), weapons free, dogfight. If the player attacks earlier, jump here.
+4. `identify`: within ~11 km of a bomber (4 km on ace): "visual ID, Tu-95 Bear", warning given on guard.
+5. `engage`: escorts turn hostile (`hostile:true`, red), weapons free, dogfight. Bombers circle first (3 laps of 2 min on easy, 1 on normal, 0 on ace; `PACE` in sim-mission.js), then press on. `mission.margin` = metres until they win. If the player attacks earlier, jump here.
 6. `turnback`: escorts down, so bombers turn west and leave (player may shoot them, no penalty). Then success.
 Failure: player down, or a bomber gets within ~9 km of downtown (x=-20700, z=-32080).
 7. `rtb`: success is already recorded; optional landing at YVR gives a bonus; waypoint is the runway.
@@ -72,7 +72,7 @@ with faint scratches/reflections, and the canopy hinging closed from behind the 
 panel below ~ -18 degrees in level view. Also `createBear(opts)` in aircraft.js: Tu-95 (46 m long, 50 m span, 35 deg swept wings, 4 contra-rotating prop nacelles, bare metal, red star).
 
 ## HUD additions
-draw() gets `view:'cockpit'|'chase'|...`. In cockpit view keep symbology compact in the central glass area. Radio subtitles at top/bottom centre, objective line,
+draw() gets `view:'cockpit'|'chase'|...`. In cockpit view keep symbology compact in the central glass area; the same radar and stores panel as the outside views sit in the bottom corners. Radio subtitles at top/bottom centre, objective line,
 waypoint steering cue with range, yellow for non-hostile contacts, result is shown by the host.
 ## Audio additions
 Canopy motor whine + clunk/seal (air gets muffled as canopy closes), engine spool-up, radio squelch clicks around `radio` events, optional speechSynthesis off by default.
