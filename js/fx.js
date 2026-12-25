@@ -168,13 +168,23 @@ export class Fx {
   dsmoke(x, y, z, V, sev, fire, age) {
     const sh = lerp(0.3, 0.045, sev) * (0.8 + random() * 0.4), k = this.p(SMOKE, x + rnd(0.3), y + rnd(0.3), z + rnd(0.3), V.x * 0.12 + rnd(1.5), V.y * 0.12 + rnd(1.5) + 0.6, V.z * 0.12 + rnd(1.5), lerp(1.8, 5.5, sev) * (0.8 + random() * 0.4), 0.7 + sev * 0.5, 2.6 + sev * 4.6, sh, sh, sh, lerp(0.28, 0.8, sev)); this.dr[k] = 0.8; this.gr[k] = 0.5; this.age[k] = age; this.axis(k, V, 6 * min(1, V.length() / 100)); if (fire) { this.heat[k] = fire; this.hl[k] = 0.35 + random() * 0.3; this.fi[k] = 0.02; }
   }
+  /** Rocket smoke, display smoke and the glow of re-entry. */
+  special(p, W, V, sp, lod, dt, far) {
+    const v = this._v, y = p.pos.y;
+    if (p.burn > 0.1 && y < 60000) { W([0, 0, 12]); const a = clamp(1 - (y - 30000) / 30000), s = 1 + y / 9000; this.trail(p, 2, v.x, v.y, v.z, 14 * far / lod, (x, Y, z, k) => { const j = this.puff(x, Y, z, rnd(2), rnd(2), rnd(2), 5 + random() * 3, 1.1, 7 * s, 0.93, 0.55 * a, 0.4, 0.05); this.age[j] = dt * k; this.axis(j, V, 7); }); }
+    if (p.smoke) { W([0, -0.1, 5.5]); this.trail(p, 3, v.x, v.y, v.z, 4.6 * far / lod, (x, Y, z, k) => { const j = this.puff(x, Y, z, V.x * 0.02 + rnd(0.5), V.y * 0.02 + rnd(0.5), V.z * 0.02 + rnd(0.5), 9 + random() * 5, 0.45, 5.2 + random() * 1.6, 0.96, 0.6, 0.4, 0.03); this.age[j] = dt * k; this.axis(j, V, 2.6); }); }
+    const h = clamp((p.heat - 0.06) / 0.5); if (h > 0) {                    // shock layer under the nose and belly, wake behind
+      for (let i = 0; i < 16; i++) { const t = i / 15, f = 0.7 + random() * 0.6; W([rnd(0.5 + 2.6 * t), -0.9 - random() * 0.5, -10 + 17 * t]); this.glow(v.x, v.y, v.z, (1.6 + 1.8 * t) * f, 9, 3.2, 0.9, h * 0.55 * f); }
+      const d = this._d.copy(V); for (let i = 0; i < 9; i++) { const q = random(); W([rnd(3.2), rnd(0.9), 6]); const L = 8 + q * 34; v.addScaledVector(d, -L / max(sp, 1)); this.axis(this.glow(v.x, v.y, v.z, 0.7 + q, 8, 2.6, 1.1, h * 0.5 * (1 - q * 0.7)), V, 10 + q * 12); }
+    }
+  }
   emitPlane(p, dt) {
-    const M = MOUNTS[p.kind] || MOUNTS.jet, v = this._v, V = p.vel, cd = p.pos.distanceTo(this.cam); if (cd > 16000) return; const lod = this.lod, near = cd < 5000, W = (q, sx = 1) => v.set(q[0] * sx, q[1], q[2]).applyQuaternion(p.quat).add(p.pos), sp = p.speed || V.length(), far = 1 + cd / 3500, fighter = p.kind === 'jet' || p.kind === 'bandit';
+    const M = MOUNTS[p.kind] || MOUNTS.jet, v = this._v, V = p.vel, cd = p.pos.distanceTo(this.cam); if (cd > 16000) return; const lod = this.lod, near = cd < 5000, W = (q, sx = 1) => v.set(q[0] * sx, q[1], q[2]).applyQuaternion(p.quat).add(p.pos), sp = p.speed || V.length(), far = 1 + cd / 3500, fighter = p.kind === 'jet' || p.kind === 'bandit' || p.kind === 'zoom';
     if (p.alive) {
       if (p.firing && p.ammo !== 0 && M.gun) { W(M.gun); const f = 0.6 + random() * 0.8, x = v.x, y = v.y, z = v.z; this.glow(x, y, z, 1.5 * f, 26, 15, 5); this.axis(this.glow(x, y, z, 0.35 * f, 40, 24, 9), this._d.set(0, 0, -50).applyQuaternion(p.quat), 1.3 * f); if (random() < 0.5 * lod) this.puff(x, y, z, V.x * 0.9, V.y * 0.9, V.z * 0.9, 0.35, 0.25, 1.1, 0.7, 0.16, 1); }
       const hg = (p.g || 1) - 4.6; if (near && p.kind !== 'bear') for (const s of [1, -1]) { W(M.tip, s); this.ribbon(p, s, hg > 0 && sp > 110, v.x, v.y, v.z, clamp(hg / 2.5) * 0.42, 7, 0.8, 0.06, 0.3); }
       if (fighter && near && hg > 0.9) for (const s of [1, -1]) if (random() < dt * 55 * lod) { W(M.lerx, s); this.axis(this.puff(v.x, v.y, v.z, V.x * 0.93 + rnd(3), V.y * 0.93 + rnd(3), V.z * 0.93 + rnd(3), 0.28, 0.45, 1.5, 0.92, clamp((hg - 0.9) / 3) * 0.32, 0), V, 1.3); }
-      const on = p.pos.y > 2500 && sp > 90, bear = p.kind === 'bear'; M.engines.forEach((q, e) => { W(q).addScaledVector(V, -(bear ? 14 : 7) / max(sp, 1)); this.ribbon(p, 10 + e, on, v.x, v.y, v.z, clamp((p.pos.y - 2500) / 900) * 0.5, sp * 0.34, bear ? 15 : 11, 0.5, bear ? 6 : 4.5); });
+      if (p.burn > 0.1 || p.smoke || p.heat > 0.06) this.special(p, W, V, sp, lod, dt, far); const on = p.pos.y > 2500 && p.pos.y < 24000 && sp > 90 && !(p.burn > 0.1), bear = p.kind === 'bear'; M.engines.forEach((q, e) => { W(q).addScaledVector(V, -(bear ? 14 : 7) / max(sp, 1)); this.ribbon(p, 10 + e, on, v.x, v.y, v.z, clamp((p.pos.y - 2500) / 900) * 0.5, sp * 0.34, bear ? 15 : 11, 0.5, bear ? 6 : 4.5); });
       if (p.onGround && p.ab > 0.25 && random() < dt * 30 * lod) { v.set(rnd(1.5), -1.6, 13 + random() * 8).applyQuaternion(p.quat).add(p.pos); this.puff(v.x, v.y, v.z, V.x * 0.3 + rnd(3), 1 + random() * 1.5, V.z * 0.3 + rnd(3), 2 + random(), 1, 6, 0.55, 0.1, 0.8, 0.8); }
       const w = this.sim && this.sim.world; if (near && fighter && p.agl < 22 && sp > 110 && w && w.isWater && random() < dt * 60 * lod && w.isWater(p.pos.x, p.pos.z)) { const i = this.p(SMOKE, p.pos.x - V.x * 0.09 + rnd(3), p.pos.y - p.agl + 0.5, p.pos.z - V.z * 0.09 + rnd(3), V.x * 0.12 + rnd(5), 5 + random() * 7, V.z * 0.12 + rnd(5), 1.6 + random(), 1, 5.5, 0.88, 0.92, 0.95, 0.32 * (1 - p.agl / 22)); this.gr[i] = -5; this.dr[i] = 0.8; }
     } else for (const r of this.rib) if (r.owner === p) r.live = false;

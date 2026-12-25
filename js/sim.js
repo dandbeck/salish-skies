@@ -4,12 +4,13 @@ import { PARAMS, G, clamp, derive, setHPR, stepPilot, stepGround, rotate, airDen
 import { SKILL, makeAi, lookAhead, flyAi, thinkFighter, thinkCivil, gunAi } from './sim-ai.js';
 import { Mission } from './sim-mission.js';
 import { WEAPONS, ORDER, fullStores } from './sim-weapons.js';
+import { initSpace, autopilot, AUTO, AUTO_NAME, SPACE } from './sim-space.js';
 import { Ground } from './sim-ground.js';
 
 const V3 = THREE.Vector3;
 export const BULLET_SPEED = 1050;
 const BULLET_LIFE = 2.1, MAX_BULLETS = 1024;
-const WAVES = [1, 2, 2, 3, 3, 4, 4];
+const WAVES = [1, 2, 2, 3, 3, 4, 4], AIR = ['ir', 'radar', 'rkt'];
 
 /**
  * Where to point the nose so that rounds fired now meet the target. Writes a world point to `out`
@@ -39,15 +40,15 @@ function makePlane() {
     // internals
     P: PARAMS.jet, ax: new Float64Array(9), stick: { p: 0, r: 0, y: 0 }, ai: makeAi(), accX: 0, accY: 0, accZ: 0,
     wx: 0, wy: 0, wr: 0, spool: 0, thrustMul: 1, gLimit: 9, gp: 0, gRoll: 0, gSl: 0, relP: 0, relR: 0, holdG: 0, holdR: 0, airT: 0,
-    groundY: 0, groundT: 0, gearMan: null, flapMan: null, gunAcc: 0, armor: 1, wreckT: 0, lastHit: -99, skillRef: SKILL.normal, gunEmptyT: 0, mslT: 0, role: '', drone: false, slide: null, slideT: 0, restT: 0,
-    wpn: 'ir', stores: null, hung: undefined, reT: { ir: 0, radar: 0, agm: 0, rkt: 0, truck: 0 }, ripple: 0, ripT: 0, aim: new V3(), aimOk: false, // player weapons, see sim-weapons.js
+    groundY: 0, groundT: 0, gearMan: null, flapMan: null, gunAcc: 0, armor: 1, wreckT: 0, lastHit: -99, skillRef: SKILL.normal, mslT: 0, role: '', drone: false, slide: null, slideT: 0, restT: 0,
+    wpn: 'ir', stores: null, hung: undefined, ripple: 0, ripT: 0, aim: new V3(), aimOk: false, // player weapons, see sim-weapons.js
   };
 }
 
 export class Sim {
   constructor(world) {
     this.world = world; this.mode = 'free'; this.difficulty = 'normal'; this.skill = SKILL.normal;
-    this.planes = []; this.missiles = []; this.flares = []; this.incoming = [];
+    this._gndT = 0; this.warp = 1; this.planes = []; this.missiles = []; this.flares = []; this.incoming = [];
     this.score = 0; this.kills = 0; this.wave = 0; this.time = 0; this.target = null; this.lock = 0; this.mission = null;
     this._planePool = []; this._free = [];
     for (let i = 0; i < 14; i++) this._free.push(makePlane());
@@ -58,10 +59,12 @@ export class Sim {
     this._cb = {}; this._ev = []; for (let i = 0; i < 16; i++) this._ev.push(new V3()); this._evI = 0;
     this._lp = new V3(); this._tick = 0; this._locked = false; this._inc = false; this._waveT = -1; this._manualT = 0; this._tokT = 0; this._opts = null; this._occl = false; this._occlT = 0;
     this.stats = { terrain: 0, shotDown: 0 }; this.ground = new Ground(this); this.kids = false; this._droneT = 0; this._calls = 0;
-    this.player = this._free[0]; derive(this.player);
+    this.coop = null; this.player = this._free[0]; derive(this.player);
   }
 
   on(type, cb) { (this._cb[type] || (this._cb[type] = [])).push(cb); return () => { const l = this._cb[type], i = l.indexOf(cb); if (i >= 0) l.splice(i, 1); }; }
+  /** Flown by a person: the player, or in co-op the aircraft on the other machine. */
+  _human(p) { return p === this.player || !!p.wing; }
   _emit(type, a, b, c) { const l = this._cb[type]; if (l) for (let i = 0; i < l.length; i++) l[i](a, b, c); }
   _v(x, y, z) { const v = this._ev[this._evI = (this._evI + 1) & 15]; return v.set(x, y, z); }
 
@@ -69,18 +72,19 @@ export class Sim {
   start(opts = {}) {
     const o = this._opts = { mode: 'free', aircraft: 'jet', difficulty: 'normal', ...opts };
     this.mode = o.mode; this.difficulty = SKILL[o.difficulty] ? o.difficulty : 'normal'; this.skill = SKILL[this.difficulty];
-    this.score = 0; this.kills = 0; this.wave = 0; this.time = 0; this._waveT = o.mode === 'dogfight' ? 3 : -1;
-    this._reset(); this.kids = o.mode === 'trucks';
+    this.score = 0; this.kills = 0; this.wave = 0; this.time = 0; this._waveT = o.mode === 'dogfight' ? 3 : -1; this.warp = 1; this._wr = this._wp = this._cT = 0;
+    this._reset(); this.kids = o.mode === 'trucks'; this.coop = o.mode === 'coop' ? o.link : null;   // coop.js
     const armed = o.mode !== 'free';
-    if (armed && o.aircraft === 'cessna') this._emit('message', 'Combat needs the jet');
-    this.player = this._spawn(armed ? 'jet' : o.aircraft === 'cessna' ? 'cessna' : 'jet', 0, 'You', o.spawn || {});
+    if (armed && o.aircraft !== 'jet') this._emit('message', 'Combat needs the jet');
+    this.player = this._spawn(armed || !PARAMS[o.aircraft] || o.aircraft === 'bandit' || o.aircraft === 'bear' ? 'jet' : o.aircraft, 0, 'You', o.spawn || {});
     this.player.throttle = this.player.onGround ? 0 : 0.7;
     this.player.spool = this.player.throttle;
     this.mission = null; if (this.player.P.missiles) this._arm(this.player);
     if (o.mode === 'free' && this.player.P.missiles) { this.ground.startRange(); for (let i = 0; i < 3; i++) this._spawnDrone(i); this._calls = 1; }
     if (this.kids) { this.player.wpn = 'truck'; this._sync(this.player); this.ground.startTrucks(); }
-    if (o.mode === 'free') for (let i = 0; i < 4; i++) this._spawnCivil(i);
+    if (o.mode === 'free' && this.player.pos.y < 15000) for (let i = 0; i < 4; i++) this._spawnCivil(i);
     if (o.mode === 'scramble') { this.mission = new Mission(this); this.mission.begin(); }
+    if (this.coop) this.coop.begin(this);
   }
 
   /** Put the player back in the air, keeping score and wave (dogfight) or restarting (other modes). */
@@ -92,7 +96,7 @@ export class Sim {
   }
 
   // ---------------------------------------------------------------- weapons
-  _arm(q) { q.stores = fullStores(); if (!WEAPONS[q.wpn]) q.wpn = 'ir'; q.ripple = 0; for (const k of ORDER) q.reT[k] = 0; this._sync(q); }
+  _arm(q) { q.stores = fullStores(); if (this.coop) q.stores.agm = q.stores.truck = 0; if (!WEAPONS[q.wpn]) q.wpn = 'ir'; q.ripple = 0; this._sync(q); }
   _sync(q) { q.missiles = q.stores[q.wpn]; q.hung = q.stores.ir + q.stores.radar; }
   selectWeapon(k) {
     const q = this.player; if (!q.stores || !WEAPONS[k] || this.kids || q.wpn === k) return;
@@ -102,7 +106,7 @@ export class Sim {
   _shoot(q) {
     const w = WEAPONS[q.wpn], M = this.mission; if (this.kids) { q.stores.truck = w.n; this._sync(q); }
     if (q.onGround || (M && M._hot && !M._hot())) { this._emit('message', 'Weapons hold'); return; }
-    if (q.missiles <= 0) { this._emit('message', 'Missiles rearming'); return; }
+    if (q.missiles <= 0) { this._emit('message', `${w.name}: none left`); return; }
     const t = this.lock >= 1 && this.target && this._lockable(this.target, w) ? this.target : null;
     if (w.seek === 'spot') { q.stores.truck--; this._sync(q); const o = this.ground.fire(q, this.kids ? this._kidAim(q) : q.aimOk ? q.aim : null); this._emit('truck', o); if (!this.kids) this._emit('message', 'Truck away!'); return; }
     if (!w.seek) { q.ripple = Math.min(q.missiles, w.salvo); q.ripT = 0; return; }
@@ -156,7 +160,7 @@ export class Sim {
 
   _spawn(kind, team, name, s) {
     const p = this._free.pop() || makePlane(), P = PARAMS[kind], w = this.world;
-    p.id = planeId++; p.kind = kind; p.team = team; p.name = name; p.P = P; p.civil = false; p.hostile = team === 1; p.role = ''; p.drone = false; p.slide = null; p.stores = null; p.hung = undefined; p.aimOk = false; p.ripple = 0;
+    p.id = planeId++; p.kind = kind; p.team = team; p.name = name; p.P = P; p.civil = false; p.hostile = team === 1; p.role = ''; p.drone = false; p.slide = null; p.remote = p.wing = false; p.nid = 0; p.stores = null; p.hung = undefined; p.aimOk = false; p.ripple = 0;
     const gy = w.heightAt(s.x || 0, s.z || 0), ground = !!s.onGround;
     p.pos.set(s.x || 0, ground ? gy + P.gearH : Math.max(s.y ?? 1500, gy + 150), s.z || 0);
     p.heading = s.heading || 0;
@@ -166,15 +170,16 @@ export class Sim {
     setHPR(p.quat, p.heading, trim, 0);
     p.vel.set(Math.sin(p.heading) * sp, 0, -Math.cos(p.heading) * sp);
     p.onGround = ground; p.gearDown = ground || kind === 'cessna'; p.gear = p.gearDown ? 1 : 0; p.gearMan = p.flapMan = null;
-    p.flaps = ground && kind === 'jet' ? 0.5 : 0; p.brake = 0; p.stall = 0; p.ab = 0; p.g = 1; p.aoa = p.slip = 0;
+    p.flaps = ground && kind !== 'cessna' ? 0.5 : 0; p.brake = 0; p.stall = 0; p.ab = 0; p.g = 1; p.aoa = p.slip = 0;
     p.health = 1; p.alive = true; p.wreck = false; p.wreckT = 0; p.throttle = p.spool = ground ? 0 : 0.7; p.rpm = 0.35;
-    p.ammo = P.ammo; p.missiles = P.missiles; p.flares = P.flares; p.firing = false; p.gunAcc = 0; p.gunEmptyT = 0; p.mslT = 0;
+    p.ammo = P.ammo; p.missiles = P.missiles; p.flares = P.flares; p.firing = false; p.gunAcc = 0; p.mslT = 0;
     p.wx = p.wy = p.wr = p.gp = p.gRoll = p.gSl = p.relP = p.relR = p.holdG = p.holdR = 0; p.airT = 0; p.accX = p.accY = p.accZ = 0;
     p.stick.p = p.stick.r = p.stick.y = 0; p.surf.ail = p.surf.ele = p.surf.rud = 0; p.thrustMul = 1; p.gLimit = P.gMax; p.armor = 1; p.lastHit = -99;
     p.groundY = gy; p.groundT = 0; p.agl = p.pos.y - gy;
     const a = p.ai; a.mode = 'attack'; a.t = a.atkT = a.defCd = a.burstT = a.ex = a.ey = a.far = 0; a.pauseT = 1.5; a.mslCd = 6 + Math.random() * 6; a.flareCd = 0;
     a.think = Math.random() * 0.1; a.token = false; a.target = null; a.lead = null; a.skill = 0; a.wT = 0; a.wx = p.pos.x; a.wz = p.pos.z; a.avoid = a.pull = false; a.minG = -1;
     a.dx = Math.sin(p.heading); a.dy = 0; a.dz = -Math.cos(p.heading); a.side = Math.random() < 0.5 ? -1 : 1; a.jink = Math.random() * 6; a.slot = p.id % 7;
+    if (P.space) { initSpace(p); if (p.pos.y > SPACE) { p.throttle = p.spool = 0; p.auto = 'pro'; setHPR(p.quat, p.heading, 0, 0); if (s.fuel) p.fuel = s.fuel; } }
     derive(p); this.planes.push(p); return p;
   }
 
@@ -210,25 +215,36 @@ export class Sim {
     this._emit('wave', n); this._emit('message', cnt === 1 ? 'Bandit inbound' : cnt + ' bandits inbound');
   }
   /** Position a fighter relative to the player, pointed at the player, clear of terrain. */
-  _placeFighter(p, bearing, r) {
-    const q = this.player, x = q.pos.x + Math.sin(bearing) * r, z = q.pos.z - Math.cos(bearing) * r;
+  _placeFighter(p, bearing, r, q = this.player) {
+    const x = q.pos.x + Math.sin(bearing) * r, z = q.pos.z - Math.cos(bearing) * r;
     const y = Math.max(this._maxGround(x, z, 2200) + 500, clamp(q.pos.y + (Math.random() - 0.4) * 700, 900, 6000)), h = bearing + Math.PI, sp = 225;
     p.pos.set(x, y, z); p.heading = h; setHPR(p.quat, h, 0, 0); p.vel.set(Math.sin(h) * sp, 0, -Math.cos(h) * sp); p.wx = p.wy = p.wr = 0; p.ai.far = 0; p.groundT = 0; derive(p);
   }
-  _refill(p) { if (p.stores) this._arm(p); p.ammo = p.P.ammo; if (!p.stores) p.missiles = p.P.missiles; p.flares = p.P.flares; p.gunEmptyT = 0; }
+  _refill(p) { if (p.stores) this._arm(p); p.ammo = p.P.ammo; if (!p.stores) p.missiles = p.P.missiles; p.flares = p.P.flares; if (p.P.rocket) p.fuel = 1; }
 
   // ---------------------------------------------------------------- main step
   update(dt, controls) {
-    if (!(dt > 0)) return;
-    dt = Math.min(dt, 0.1); this.time += dt; this._tick++;
+    if (!(dt > 0)) return; dt = Math.min(dt, 0.1); const q = this.player;
+    if (this.warp > 1) {                                   // check before and during, so nothing is hit at high speed
+      const lim = () => { const m = this._warpMax(); if (m >= this.warp) return false; this.warp = m; this._emit('message', m > 1 ? 'Time x' + m : this._why || 'Normal time'); return true; }; lim();
+      if (q.P.space && q.pos.y > 105000) {                 // up here only the player moves: cheap steps
+        let t = dt * (this.warp - 1); this.time += t; for (let i = 0; i < 900 && t > 1e-6 && q.alive; i++) { const h = Math.min(q.burn || q.burning ? 1 / 60 : 0.05, t); t -= h; this._stepPlayer(h, controls || {}); if (i % 20 === 19 && lim()) break; }
+      } else for (let i = 1; i < this.warp; i++) { this._update(dt, controls); if (!q.alive || q.onGround || q.slide || (i % 2 && lim())) break; }
+    }
+    this._update(dt, controls);
+  }
+  _update(dt, controls) {
+    this.time += dt; this._tick++;
     const c = controls || {}, q = this.player;
-    if (this.mission) this.mission.preStep(dt, c);
+    if (this.mission) this.mission.preStep(dt, c); if (this.coop) this.coop.pre(dt);
     if (q.alive && !q.slide) this._edges(c);
     // Substeps divide the frame exactly (<= 1/120 s player, <= 1/60 s everything else): no accumulator jitter.
     const n = Math.ceil(dt * 120 - 1e-6), m = Math.ceil(dt * 60 - 1e-6), h = dt / n, H = dt / m;
     for (let i = 0; i < n && (q.alive || q.slide); i++) this._stepPlayer(h, c);
+    if (q.P.space && q.alive && !q.slide) this._space(dt, c);
     this._assign(dt);
     for (let i = 0; i < m; i++) {
+      if (this.coop) this.coop.sub(H);
       for (let j = this.planes.length - 1; j >= 0; j--) {
         const p = this.planes[j];
         if (p.wreck) this._stepWreck(p, H); else if (p !== q && p.alive) this._stepAi(p, H);
@@ -237,9 +253,9 @@ export class Sim {
       this.ground.step(H);
       this._stepMissiles(H); this._stepFlares(H); this._stepBullets(H);
     }
-    for (let j = this.planes.length - 1; j >= 0; j--) { const p = this.planes[j]; if (p !== q && !p.alive && !p.wreck) this._remove(j); }
+    for (let j = this.planes.length - 1; j >= 0; j--) { const p = this.planes[j]; if (!this._human(p) && !p.alive && !p.wreck) this._remove(j); }
     this._targeting(dt, c); this._collide(); this._rearm(dt); this._waves(dt); this._range(dt);
-    if (this.mission) this.mission.update(dt);
+    if (this.mission) this.mission.update(dt); if (this.coop) this.coop.post(dt);
   }
   _remove(j) {
     const p = this.planes[j]; this.planes.splice(j, 1); this._free.push(p);
@@ -257,7 +273,10 @@ export class Sim {
       c.missile = false;
       if (q.stores) this._shoot(q);
     }
-    if (c.weapon) { const k = c.weapon; c.weapon = 0; if (q.stores) this.selectWeapon(k === 'next' ? ORDER[(ORDER.indexOf(q.wpn) + 1) % ORDER.length] : ORDER[k - 1]); }
+    if (q.kind === 'tutor') { if (c.fire && !this._smk) q.smoke = !q.smoke; this._smk = !!c.fire; }           // display smoke on and off
+    if (q.P.orbiter && c.weapon) { c.weapon = 0; this._autoNext(); }
+    if (c.weapon) { const k = c.weapon; c.weapon = 0; if (q.stores) { const O = this.coop ? AIR : ORDER; this.selectWeapon(k === 'next' ? O[(O.indexOf(q.wpn) + 1) % O.length] : ORDER[k - 1]); } }
+    if (c.time) { const d = c.time; c.time = 0; this._warpNext(d); }
     if (c.cycleTarget) { c.cycleTarget = false; this._cycle(); }
   }
 
@@ -280,12 +299,62 @@ export class Sim {
     if (V < 1.5) { p.vel.set(0, 0, 0); p.restT += h; if (wet) p.pos.y -= Math.min(p.restT, 6) * 0.03 * h; if (p.restT > 1.6 && !p.lost) { p.lost = true; p.alive = false; p.speed = 0; this._playerDown(p.slide === 'water' ? 'ditched' : 'belly'); } }
   }
 
+  // ---------------------------------------------------------------- space
+  _autoSay(t, id) { this._emit('message', t); if (id) this._emit('space', id); }
+  /** Next autopilot mode that makes sense from here. */
+  _autoNext() {
+    const q = this.player, up = q.pos.y > 60000, ok = { off: 1, orbit: q.fuel > 0 && !(q.orb.pe > 150000), pro: up, retro: up, home: up }; if (q.onGround) { this.setAuto(q.auto === 'orbit' ? 'off' : 'orbit'); return; }
+    let i = AUTO.indexOf(q.auto); do i = (i + 1) % AUTO.length; while (!ok[AUTO[i]]); this.setAuto(AUTO[i]);
+  }
+  setAuto(m) { const q = this.player; q.auto = m; q.homeT = 0; q.done = q.burning = q.glide = false; q.sk = 1; q.bank = q.roll; q.side = 0; q.range = 1e9; q.wait = 0; this._emit('message', AUTO_NAME[m]); }
+  /** Highest time speed-up allowed just now, and why not more. */
+  _warpMax() {
+    const q = this.player; this._why = ''; const no = (t) => { this._why = t; return 1; };
+    if (!q.alive || q.slide || q.onGround) return no('Time speeds up once you are flying');
+    if (this.mode === 'coop') return no('Time stays normal with two players'); if (this.kids || this.mode === 'dogfight' || (this.mission && this.mission.result !== 'success')) return no('No speeding up time in a fight');
+    if (q.P.space && q.pos.y > 105000) { const w = q.burning || q.wait > 0 && q.wait < 40; return w || q.burn > 0 || q.throttle > 0.9 && q.fuel > 0 ? 4 : q.wait > 0 && q.wait < 500 ? 10 : 100; }
+    if (this.incoming.length) return no('Missile: time back to normal');
+    for (const p of this.planes) if (p.hostile && p.alive && !p.drone && p.pos.distanceToSquared(q.pos) < 4e8) return no('Enemy near: time back to normal');
+    if (q.auto && q.auto !== 'off') return q.pos.y > 11000 ? 10 : q.auto === 'home' && q.agl > 2500 ? 4 : no(q.auto === 'home' ? 'Nearly home' : 'Climb first');
+    if (q.heat > 0.05) return 4;
+    if (q.agl < 250) return no('Too low to speed up time');
+    if (q.gearDown && q.P.afterburner) return no('Gear is down');
+    // five real seconds of clear air ahead
+    const T = 5 * Math.max(2, this.warp), v = q.vel, W = this.world; for (let i = 1; i <= 12; i++) { const t = T * i / 12, y = q.pos.y + Math.min(v.y, 0) * t; if (y < 20000 && y < W.heightAt(q.pos.x + v.x * t, q.pos.z + v.z * t) + 120) return no(this.warp > 1 ? 'Terrain ahead: time back to normal' : 'Terrain ahead'); }
+    return 10;
+  }
+  _warpNext(d = 1) {
+    const W = [1, 2, 4, 10, 30, 100], m = this._warpMax(); let i = W.indexOf(this.warp) + d; if (d > 0 && m <= 1) { this._emit('message', this._why); return; }
+    if (i >= W.length || W[i] > m) i = d > 0 ? 0 : W.length - 1; if (i < 0) i = 0; this.warp = W[i]; const q = this.player; this._wr = q.roll; this._wp = Math.asin(clamp(q.vel.y / Math.max(1, q.speed), -1, 1)); this._emit('message', this.warp > 1 ? 'Time x' + this.warp : 'Normal time');
+  }
+  /** Stick while time is sped up: it asks for a gentle bank or climb, which builds slowly; let go and the aircraft levels itself. */
+  _calm(q, h, pitch, roll) {
+    const o = this._cs || (this._cs = { p: 0, r: 0 }), k = h / this.warp, V = Math.max(40, q.speed), fp = Math.asin(clamp(q.vel.y / V, -1, 1));
+    const to = (a, b, d) => a + clamp(b - a, -d, d); this._wr = to(this._wr, roll * 0.6, k * 0.35); this._wp = to(this._wp, pitch * (q.P.prop ? 0.12 : 0.25), k * 0.12);
+    o.r = clamp((this._wr - q.roll) * 1.5, -0.6, 0.6); o.p = clamp((this._wp - fp) * 3 + (1 / Math.max(0.5, Math.cos(q.roll)) - 1) * 0.12, -0.5, 0.6); return o;
+  }
+  /** Once a frame for space aircraft: heating, and what the camera needs to know about coordinate jumps. */
+  _space(dt, c) {
+    const q = this.player;
+    if (q.auto !== 'off') c.throttle = q.throttle;
+    if (q.heat > 1) { q.health -= (q.heat - 1) * dt * 0.12; this._emit('hot', q.heat); if (q.health <= 0) { this._damage(q, 1, q.pos.x, q.pos.y, q.pos.z, null); if (this._cb) this._emit('playerDown', 'It came down too steeply and burned up.'); return; } }
+    if (q.jumped) { q.jumped = false; this._emit('rebase', q.jump); }
+    if (!q.wasSpace && q.pos.y > SPACE) { q.wasSpace = true; this._emit('message', 'You are in space'); this._emit('space', 'karman'); } else if (q.pos.y < 60000) q.wasSpace = false;
+  }
+
   _stepPlayer(h, c) {
     const q = this.player, P = q.P;
     let pitch = clamp(c.pitch || 0, -1, 1), roll = clamp(c.roll || 0, -1, 1), yaw = clamp(c.yaw || 0, -1, 1), brake = !!c.brake;
-    q.throttle = c.boost ? 1 : clamp(c.throttle ?? q.throttle, 0, 1);
+    if (q.P.space && q.auto !== 'off' && !q.onGround) {
+      if (Math.abs(pitch) > 0.35 || Math.abs(roll) > 0.35) { this.setAuto('off'); c.throttle = q.throttle; }
+      else { pitch = roll = yaw = 0; if (q.auto !== 'orbit' && q.auto !== 'home') q.throttle = c.boost ? 1 : clamp(c.throttle ?? q.throttle, 0, 1); autopilot(q, h, this._say || (this._say = (t, id) => this._autoSay(t, id))); if (q.auto === 'off' || q.auto === 'pro') { c.throttle = q.throttle; c.boost = false; } }
+    } else if (q.P.space && q.auto === 'orbit') { q.throttle = 1; pitch = q.speed > P.vRot + 4 ? 0.45 : 0; roll = 0; brake = false; }        // take-off run
+    else q.throttle = c.boost ? 1 : clamp(c.throttle ?? q.throttle, 0, 1);
     if (this.mission && this.mission.locked) { q.throttle = Math.min(q.throttle, 0.05); brake = true; }
     if (q.slide) { this._stepSlide(q, h); return; }
+    if (this.coop) { if (this.coop.away) { if (!q.onGround) { this.coop.hold(q, h); return; } q.throttle = 0; brake = true; } else this.coop.ctr = null; }
+    if (this.warp > 1) this._cT = 1.5; else if (this._cT > 0) this._cT -= h;   // speeding down again with the stick held over must not snap the aircraft round
+    if ((this.warp > 1 || this._cT > 0 && pitch < 0.2) && !q.onGround && !(q.auto && q.auto !== 'off')) { if (q.P.space && q.grip < 0.5) { pitch /= this.warp; roll /= this.warp; yaw = 0; } else { const o = this._calm(q, h, pitch, roll); pitch = o.p; roll = o.r; yaw = 0; } }
     if (this.kids && !q.onGround) { const k = this._kidFly(q, pitch, roll); pitch = k.p; roll = k.r; yaw = 0; }
     q.brake += ((brake ? 1 : 0) - q.brake) * Math.min(1, h * 5);
     if (!P.afterburner && !q.onGround) q.brake = 0;
@@ -351,6 +420,7 @@ export class Sim {
   }
 
   _stepAi(p, h) {
+    if (p.remote) { this.coop.step(p, h); return; }
     const a = p.ai, bear = p.kind === 'bear';
     a.think -= h;
     if (a.think <= 0) {
@@ -360,7 +430,7 @@ export class Sim {
       else thinkFighter(this, p, dt);
       lookAhead(this.world, p, p.civil || p.drone ? 200 : bear ? 500 : 200);
     }
-    if ((p.civil || p.drone) && p.pos.distanceToSquared(this.player.pos) > 16000 * 16000) {
+    if ((p.civil || p.drone) && this.player.pos.y < 15000 && p.pos.distanceToSquared(this.player.pos) > 16000 * 16000) {
       const b = this.player.heading + (Math.random() - 0.5) * 2, r = 6000, x = this.player.pos.x + Math.sin(b) * r, z = this.player.pos.z - Math.cos(b) * r;
       p.pos.set(x, Math.max(this._maxGround(x, z, 1500) + 400, 600), z); p.groundT = 0; a.wT = 0;
     }
@@ -393,16 +463,18 @@ export class Sim {
     else { this.stats.terrain++; this._killed(p, this.time - p.lastHit < 12); }
   }
   _playerDown(cause) {
-    this.lock = 0; if (this.mission) this.mission.playerDown(cause);
+    this.lock = 0; if (this.mission) this.mission.playerDown(cause); if (this.coop) this.coop.down(cause);
     this._emit('playerDown', cause);
   }
   _killed(p, byPlayer) {
+    if (this.coop) { this.coop.killed(p); return; }
     if (p.team === 1 && byPlayer) { this.kills++; this.score += (p.kind === 'bear' ? 250 : 100) * (this.difficulty === 'ace' ? 2 : this.difficulty === 'easy' ? 1 : 1.5); }
     this._emit('kill', p, byPlayer);
     if (this.mission) this.mission.onKill(p, byPlayer);
   }
   _damage(p, amt, x, y, z, owner) {
     if (!p.alive || p.slide) return;
+    if (this.coop) { if (p.remote) { this.coop.hit(p, amt, owner); this._emit('hit', p, this._v(x, y, z), owner === this.player); return; } if (p === this.player && this.coop.shield()) return; }
     const by = owner === this.player; p.health -= amt; if (by) p.lastHit = this.time;
     this._emit('hit', p, this._v(x, y, z), by);
     if (by && this.mission) this.mission.onAttack(p);
@@ -414,7 +486,7 @@ export class Sim {
   _collide() {
     const q = this.player; if (!q.alive || q.onGround || q.slide) return;
     for (const p of this.planes) {
-      if (p === q || !p.alive) continue;
+      if (p === q || !p.alive || p.wing) continue;
       const r = p.kind === 'bear' ? 20 : 8;
       if (p.pos.distanceToSquared(q.pos) < r * r) { this._damage(p, 2, p.pos.x, p.pos.y, p.pos.z, q); this._damage(q, this.difficulty === 'easy' ? 0.5 : 2, q.pos.x, q.pos.y, q.pos.z, p); }
     }
@@ -480,11 +552,11 @@ export class Sim {
         const vx = mx - p.vel.x * h, vy = my - p.vel.y * h, vz = mz - p.vel.z * h;
         const rx = x0 - (p.pos.x - p.vel.x * h), ry = y0 - (p.pos.y - p.vel.y * h), rz = z0 - (p.pos.z - p.vel.z * h);
         const t = clamp(-(rx * vx + ry * vy + rz * vz) / (vx * vx + vy * vy + vz * vz + 1e-9), 0, 1);
-        const cx = rx + vx * t, cy = ry + vy * t, cz = rz + vz * t, R = p === this.player ? 6 : p.P.radius;
+        const cx = rx + vx * t, cy = ry + vy * t, cz = rz + vz * t, man = this._human(p), R = man ? 6 : p.P.radius;
         if (cx * cx + cy * cy + cz * cz < R * R) {
-          const dmg = p === this.player ? S.dmg : p.kind === 'bear' ? 1 / 45 : 1 / p.armor;
+          const dmg = man ? S.dmg : p.kind === 'bear' ? 1 / 45 : 1 / p.armor;
           if (own === this.player && this.mission) this.mission.stats.hits++;
-          this._damage(p, dmg, p.pos.x + cx * 0.4, p.pos.y + cy * 0.4, p.pos.z + cz * 0.4, own); hit = true; break;
+          if (!own || !own.remote) this._damage(p, dmg, p.pos.x + cx * 0.4, p.pos.y + cy * 0.4, p.pos.z + cz * 0.4, own); hit = true; break;
         }
       }
       if (!hit && team === 0 && this.ground.items.length) { const o = this.ground.sweep(x0, y0, z0, b.x[i], b.y[i], b.z[i], 0); if (o) { this.ground.hit(o, 1 / 25, own === this.player, b.vx[i], b.vz[i]); hit = true; } }
@@ -498,14 +570,14 @@ export class Sim {
 
   // ---------------------------------------------------------------- missiles and flares
   _mayMissile(p, t) {
-    if (t !== this.player) return true;
+    if (!this._human(t)) return true;
     if (t.onGround || (this.time < 12)) return false;
     let n = 0; for (const m of this.missiles) if (m.target === t) n++;
     return n < this.skill.maxAir;
   }
   _launch(p, t, w = WEAPONS.ir) {
     const m = this._mFree.pop(); if (!m) return null;
-    if (!p.stores) p.missiles--; m.w = w; m.free = false; m.id = missileId++; m.alive = true; m.owner = p; m.target = t; m.decoy = null; m.age = 0; m.burning = true; m.ax = m.ay = m.az = 0;
+    if (!p.stores) p.missiles--; m.w = w; m.free = m.remote = false; m.id = missileId++; m.alive = true; m.owner = p; m.target = t; m.decoy = null; m.age = 0; m.burning = true; m.ax = m.ay = m.az = 0;
     m.gMax = p === this.player ? w.g : p.team === 0 ? 24 : this.skill.missileG;
     const s = m.id & 1 ? 1 : -1, a = p.ax;
     m.pos.set(p.pos.x + a[0] * 3.5 * s - a[3], p.pos.y + a[1] * 3.5 * s - a[4], p.pos.z + a[2] * 3.5 * s - a[5]);
@@ -518,10 +590,11 @@ export class Sim {
     p.flares--; f.alive = true; f.age = 0; f.pos.copy(p.pos); const a = p.ax, s = p.flares & 1 ? 14 : -14;
     f.vel.set(p.vel.x * 0.85 + a[0] * s - a[3] * 22, p.vel.y * 0.85 + a[1] * s - a[4] * 22, p.vel.z * 0.85 + a[2] * s - a[5] * 22);
     this.flares.push(f); this._emit('flare', f);
-    let pr = p === this.player ? this.skill.playerFlare : p.team === 0 ? 0.5 : 0.35 + 0.15 * p.ai.skill;
-    if (p === this.player) pr = 1 - Math.sqrt(1 - pr); // two per press
+    const man = this._human(p); let pr = man ? this.skill.playerFlare : p.team === 0 ? 0.5 : 0.35 + 0.15 * p.ai.skill;
+    if (man) pr = 1 - Math.sqrt(1 - pr); // two per press
     if (p.ab > 0.5) pr *= 0.7;
-    for (const m of this.missiles) if (m.target === p && m.pos.distanceToSquared(p.pos) < 3500 * 3500 && Math.random() < pr * m.w.flare) { m.target = null; m.decoy = f; }
+    for (const m of this.missiles) if (m.target === p && !m.remote && m.pos.distanceToSquared(p.pos) < 3500 * 3500 && Math.random() < pr * m.w.flare) { m.target = null; m.decoy = f; }
+    if (this.coop) this.coop.flare(p);
   }
   _stepFlares(h) {
     for (let i = this.flares.length - 1; i >= 0; i--) {
@@ -532,7 +605,8 @@ export class Sim {
   }
   _stepMissiles(h) {
     for (let i = this.missiles.length - 1; i >= 0; i--) {
-      const m = this.missiles[i], v = m.vel; m.age += h; const w = m.w; m.burning = m.age < w.burn;
+      const m = this.missiles[i], v = m.vel; if (m.remote) { if (!this.coop || this.coop.stepMissile(m, h)) { m.alive = false; m.target = null; this.missiles.splice(i, 1); this._mFree.push(m); } continue; }
+      m.age += h; const w = m.w; m.burning = m.age < w.burn;
       if (m.decoy && !m.decoy.alive) m.decoy = null;
       if (m.target && !m.target.alive) m.target = null;
       if (m.free && w.seek === 'air' && !m.target && m.age > 0.5) this._acquire(m);
@@ -555,7 +629,7 @@ export class Sim {
           // a hard beaming turn can break the seeker's hold
           if (t && t.P && t.g > (t.P.gMax > 5 ? 5 : 9) && R < 2600) {
             const asp = Math.abs(rx * t.ax[6] + ry * t.ax[7] + rz * t.ax[8]) / R;
-            if (asp < 0.45 && Math.random() < h * (t === this.player ? 0.55 : w === WEAPONS.radar ? 0.05 : 0.12)) m.target = null;
+            if (asp < 0.45 && Math.random() < h * (this._human(t) ? 0.55 : w === WEAPONS.radar ? 0.05 : 0.12)) m.target = null;
           }
         }
       }
@@ -571,12 +645,12 @@ export class Sim {
         if (!p.alive || p.team === m.owner.team || p.civil || !p.hostile && p !== t && p.team === 1) continue;
         const vx = m.pos.x - x0 - p.vel.x * h, vy = m.pos.y - y0 - p.vel.y * h, vz = m.pos.z - z0 - p.vel.z * h;
         const rx = x0 - p.pos.x + p.vel.x * h, ry = y0 - p.pos.y + p.vel.y * h, rz = z0 - p.pos.z + p.vel.z * h;
-        const s = clamp(-(rx * vx + ry * vy + rz * vz) / (vx * vx + vy * vy + vz * vz + 1e-9), 0, 1), R = p === this.player ? 10 : p.kind === 'bear' ? 24 : w.fuze;
+        const s = clamp(-(rx * vx + ry * vy + rz * vz) / (vx * vx + vy * vy + vz * vz + 1e-9), 0, 1), man = this._human(p), R = man ? 10 : p.kind === 'bear' ? 24 : w.fuze;
         const dx = rx + vx * s, dy = ry + vy * s, dz = rz + vz * s;
         if (dx * dx + dy * dy + dz * dz < R * R && (s < 1 || dx * dx + dy * dy + dz * dz < 9)) {
           const x = p.pos.x + dx, y = p.pos.y + dy, z = p.pos.z + dz; boom = true;
           this._emit('explode', this._v(x, y, z), w.boom, 'air');
-          this._damage(p, p === this.player ? this.skill.mDmg : p.kind === 'bear' ? w.bear : p.team === 0 ? 0.5 : w.air, x, y, z, m.owner); break;
+          this._damage(p, man ? this.skill.mDmg : p.kind === 'bear' ? w.bear : p.team === 0 ? 0.5 : w.air, x, y, z, m.owner); break;
         }
       }
       if (!boom && m.owner.team === 0 && this.ground.items.length && m.age > 0.3 && this.ground.sweep(x0, y0, z0, m.pos.x, m.pos.y, m.pos.z, 3)) { boom = true; this._emit('explode', this._v(m.pos.x, m.pos.y, m.pos.z), w.boom, 'ground'); this.ground.blast(m.pos.x, m.pos.y, m.pos.z, w.blast, w.seek ? 1.5 : 0.4, m.owner === this.player, v.x, v.z); }
@@ -585,7 +659,7 @@ export class Sim {
         if (m.pos.y < g) { boom = true; this._emit('explode', this._v(m.pos.x, g, m.pos.z), w.boom, g < 0.8 && this.world.isWater(m.pos.x, m.pos.z) ? 'water' : 'ground'); if (m.owner.team === 0) this.ground.blast(m.pos.x, g, m.pos.z, w.blast, w.seek ? 1.5 : 0.4, m.owner === this.player, v.x, v.z); }
       }
       if (!boom && (m.age > w.life || (m.age > 5 && !m.target && !m.decoy && V < w.vmin))) { boom = true; this._emit('explode', this._v(m.pos.x, m.pos.y, m.pos.z), 0.4, 'air'); }
-      if (boom) { m.alive = false; m.target = null; m.decoy = null; this.missiles.splice(i, 1); this._mFree.push(m); }
+      if (boom) { if (this.coop) this.coop.boom(m); m.alive = false; m.target = null; m.decoy = null; this.missiles.splice(i, 1); this._mFree.push(m); }
     }
     const inc = this.incoming; inc.length = 0;
     for (let i = 0; i < this.missiles.length; i++) if (this.missiles[i].target === this.player) inc.push(this.missiles[i]);
@@ -644,6 +718,7 @@ export class Sim {
 
   /** Hand out attack slots so only a few bandits press at once, and pull stragglers back into the fight. */
   _assign(dt) {
+    if (this.coop) { this.coop.assign(dt); return; }
     this._tokT -= dt; if (this._tokT > 0) return; this._tokT = 0.5;
     const q = this.player, S = this.skill; let left = S.tokens;
     let wing = null; for (const p of this.planes) { if (p.team === 0 && p !== q && p.alive && !p.civil) wing = p; if (p.team === 1) p.ai.token = p.ai.token && p.alive && q.alive && p.ai.mode !== 'extend'; if (p.ai.token) left--; }
@@ -665,13 +740,16 @@ export class Sim {
     }
   }
 
+  /** No reloading in the air: stores come back on the ground, or between dogfight waves. */
   _rearm(dt) {
     const q = this.player; if (!q.alive || !q.P.missiles) return;
-if (q.stores) { for (const k of ORDER) { const w = WEAPONS[k]; if (q.stores[k] < w.n) { q.reT[k] += dt; if (q.reT[k] > w.rearm) { q.reT[k] = 0; q.stores[k]++; } } else q.reT[k] = 0; } this._sync(q); }
-    if (q.ammo <= 0) { q.gunEmptyT += dt; if (q.gunEmptyT > 8) { q.gunEmptyT = 0; q.ammo = q.P.ammo; this._emit('message', 'Guns rearmed'); } }
+    if (this.kids) { if (q.ammo <= 0) q.ammo = q.P.ammo; return; }             // small children never run dry
+    this._gndT = q.onGround && q.speed < 25 ? this._gndT + dt : 0; if (!(this._gndT > 2)) return; this._gndT = 0;
+    if (q.ammo < q.P.ammo || q.flares < q.P.flares || q.stores && (this.coop ? AIR : ORDER).some((k) => q.stores[k] < WEAPONS[k].n)) { this._refill(q); this._emit('message', 'Rearmed'); }
   }
 
   _waves(dt) {
+    if (this.coop) { this.coop.waves(dt); return; }
     if (this.mode !== 'dogfight' || !this.player.alive) return;
     if (this._waveT >= 0) { if (this.player.onGround || this.player.agl < 100) { this._waveT = Math.max(this._waveT, 2); return; } this._waveT -= dt; if (this._waveT < 0) this._startWave(); return; }
     for (const p of this.planes) if (p.team === 1 && p.alive) return;

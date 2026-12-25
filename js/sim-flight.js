@@ -1,5 +1,7 @@
 // Flight dynamics: force based translation, fly-by-wire style rate command rotation.
 // All scalar maths, no allocation. World frame: +X east, +Y up, +Z south. Body: nose -Z, up +Y, right +X.
+import { RE, netWeight, rocket, airGrip, track } from './sim-space.js';
+
 export const G = 9.81;
 const DEG = Math.PI / 180;
 
@@ -27,9 +29,25 @@ const BEAR = {
   ...CESSNA, mass: 120000, S: 310, CL0: 0.1, CD0: 0.022, K: 0.045, gMax: 2.2, gMin: 0, pMax: 22 * DEG, qMax: 0.25,
   qRef: 4000, vStall: 80, mil: 420000, prop: 3.4e7, gearH: 4, bellyH: 3, tauRoll: 0.5, tauPQ: 0.2, kA: 1.6, kB: 1, radius: 20,
 };
-export const PARAMS = { jet: JET, bandit: { ...JET, flares: 12, missiles: 3 }, cessna: CESSNA, bear: BEAR };
+/** CT-114 Tutor, the Snowbirds' aircraft: small, light, one modest engine, no burner and no weapons, but fully aerobatic. */
+const TUTOR = {
+  ...JET, mass: 3300, S: 20.4, CLa: 4.9, CL0: 0.08, aStall: 17 * DEG, aLim: 19 * DEG, aMin: -11 * DEG, CD0: 0.0235, K: 0.062, flapCL: 0.5, flapCD: 0.04, brakeCD: 0.06,
+  gMax: 7, gMin: -3, pMax: 200 * DEG, qMax: 1.2, qRef: 3200, vStall: 40, mil: 12700, afterburner: 12700, noBurner: true, dive: 0.72, gearH: 1.25, bellyH: 0.75, vRot: 47, sinkMax: 7,
+  turnR: 9, ammo: 0, missiles: 0, flares: 0, gunRate: 0, radius: 6,
+};
+/** CF-104X: a Starfighter with a rocket in the tail, after the real NF-104A. Zooms out of the atmosphere, cannot stay there. */
+const ZOOM = {
+  ...JET, mass: 9800, S: 19, CLa: 3.6, aStall: 17 * DEG, aLim: 20 * DEG, CD0: 0.019, K: 0.17, gMax: 7.3, pMax: 200 * DEG, vStall: 84, vRot: 96, mil: 52000, afterburner: 98000, flapCL: 0.55, rotMax: 11 * DEG,
+  gearH: 1.9, bellyH: 1.0, sinkMax: 7.5, space: true, rocket: { above: 10000, time: 75, a0: 15, a1: 21 }, hyper: 1, radius: 8,
+};
+/** Raven: a made-up spaceplane. Jets near the ground, rocket above 10 km, enough fuel to reach orbit and come home. */
+const RAVEN = {
+  ...JET, mass: 16000, S: 46, CLa: 3.0, aStall: 31 * DEG, aLim: 32 * DEG, aMin: -12 * DEG, CD0: 0.022, K: 0.15, hyper: 2.6, gMax: 6, gMin: -2.5, pMax: 140 * DEG, vStall: 62, vRot: 86, mil: 105000, afterburner: 205000,
+  gearH: 2.0, bellyH: 1.0, space: true, orbiter: true, rocket: { above: 10000, time: 390, a0: 18, a1: 38 }, ammo: 0, missiles: 0, flares: 0, gunRate: 0,
+};
+export const PARAMS = { tutor: TUTOR, zoom: ZOOM, raven: RAVEN, jet: JET, bandit: { ...JET, flares: 12, missiles: 3 }, cessna: CESSNA, bear: BEAR };
 
-export const airDensity = (y) => 1.225 * Math.exp(-Math.max(0, y) / 9500);
+export const airDensity = (y) => y < 20000 ? 1.225 * Math.exp(-Math.max(0, y) / 9500) : 0.149229 * Math.exp((20000 - y) / 7000);
 export const soundSpeed = (y) => Math.max(295, 340.3 - 0.0041 * Math.max(0, y));
 
 export function setHPR(q, heading, pitch, roll) {
@@ -70,15 +88,16 @@ export function liftCoef(P, al, flaps) {
 
 function dragCoef(P, p, al, CL, mach) {
   let c0 = P.CD0;
-  if (P.afterburner && mach > 0.8) c0 += mach < 1.02 ? 0.021 * smooth(mach, 0.8, 1.02) : 0.021 - 0.0135 * smooth(mach, 1.02, 1.35);
+  if (P.afterburner && !P.noBurner && mach > 0.8) c0 += mach < 1.02 ? 0.021 * smooth(mach, 0.8, 1.02) : 0.021 - 0.0135 * smooth(mach, 1.02, 1.35);
   const sep = Math.max(0, Math.abs(al) - P.aStall * 0.85), s = Math.sin(al);
-  return c0 + P.K * CL * CL + 1.1 * s * s * Math.min(1, sep * 6) + P.flapCD * p.flaps + P.gearCD * p.gear + P.brakeCD * p.brake;
+  if (P.dive && mach > P.dive) c0 += 0.9 * (mach - P.dive) ** 2 + 0.05 * (mach - P.dive);   // straight wing: the drag rise comes early
+  return c0 + P.K * (P.hyper > 1 ? 1 + (P.hyper - 1) * smooth(mach, 2.5, 6) : 1) * CL * CL + 1.1 * s * s * Math.min(1, sep * 6) + P.flapCD * p.flaps + P.gearCD * p.gear + P.brakeCD * p.brake;
 }
 
 /** Engine spool and thrust (N). */
 function thrust(P, p, h, rho) {
   const cmd = p.throttle;
-  const abT = P.afterburner && cmd > 0.9 ? Math.min(1, 0.4 + 6 * (cmd - 0.9)) : 0;
+  const abT = P.afterburner && !P.noBurner && cmd > 0.9 ? Math.min(1, 0.4 + 6 * (cmd - 0.9)) : 0;
   p.ab += (abT - p.ab) * (1 - Math.exp(-h / 0.28));
   if (p.ab < 0.001) p.ab = 0;
   p.spool += (cmd - p.spool) * (1 - Math.exp(-h / (P.prop ? 0.35 : 0.55)));
@@ -104,10 +123,10 @@ export function stepAir(p, h, nz, roll, rud) {
   let lx = a[1] * hz - a[2] * hy, ly = a[2] * hx - a[0] * hz, lz = a[0] * hy - a[1] * hx; // right x velocity
   const ll = 1 / Math.max(1e-3, Math.sqrt(lx * lx + ly * ly + lz * lz));
   lx *= ll; ly *= ll; lz *= ll;
-  const im = 1 / P.mass, T = thrust(P, p, h, rho) * im;
+  const im = 1 / P.mass, T = thrust(P, p, h, rho) * im + (P.rocket ? rocket(P, p, h) : 0);
   const L = qS * CL * im, D = qS * CD * im, Y = -1.3 * be * qS * im;
   const ax = T * a[6] + L * lx - D * hx + Y * a[0];
-  const ay = T * a[7] + L * ly - D * hy + Y * a[1] - G;
+  const ay = T * a[7] + L * ly - D * hy + Y * a[1] - (P.space ? netWeight(p) : G);
   const az = T * a[8] + L * lz - D * hz + Y * a[2];
   p.accX = ax; p.accY = ay; p.accZ = az;
   p.g += (L / G - p.g) * (1 - Math.exp(-h / 0.06));
@@ -116,7 +135,7 @@ export function stepAir(p, h, nz, roll, rud) {
   const auth = clamp(qd / P.qRef, 0.18, 1), sa = Math.sqrt(auth);
   nz = clamp(nz, P.gMin, p.gLimit);
   // Full stick at fighting speed rides the best-lift edge without the post-stall drag; only slow flight can stall.
-  const aMax = P.afterburner ? P.aLim + (0.335 - P.aLim) * smooth(V, 85, 115) : P.aLim;
+  const aMax = P.orbiter ? P.aLim : P.afterburner ? P.aLim + (0.335 - P.aLim) * smooth(V, 85, 115) : P.aLim;
   const aC = clamp((nz * P.mass * G / Math.max(qS, 1) - P.CL0 - P.flapCL * p.flaps) / P.CLa, P.aMin, aMax);
   const iv2 = 1 / Math.max(V * V, P.vStall * P.vStall * 0.2);
   const wx = (v.y * az - v.z * ay) * iv2, wy = (v.z * ax - v.x * az) * iv2, wz = (v.x * ay - v.y * ax) * iv2;
@@ -125,14 +144,21 @@ export function stepAir(p, h, nz, roll, rud) {
   const bC = -rud * P.betaMax * (P.afterburner ? clamp(1.4 - p.mach, 0.3, 1) : 1);
   const cY = clamp(wx * a[3] + wy * a[4] + wz * a[5], -1, 1) + clamp(-P.kB * (be - bC), -0.9, 0.9) * sa;
   const kf = 1 - Math.exp(-h / P.tauPQ), kr = 1 - Math.exp(-h / P.tauRoll);
-  p.wx += (cX - p.wx) * kf; p.wy += (cY - p.wy) * kf; p.wr += (roll * auth - p.wr) * kr;
+  let tx = cX, ty = cY, tr = roll * auth;
+  if (P.space) {                                           // thin air: the thrusters take over and the stick sets a turning rate
+    const k = airGrip(qd), s = p.stick, man = p.auto === 'off'; p.grip = k;
+    if (k < 1) { const u = 1 - k; tx = tx * k + (man ? s.p * 0.45 : p.rcs[0]) * u; ty = ty * k + (man ? -s.y * 0.35 : p.rcs[1]) * u; tr = tr * k + (man ? s.r * 0.9 : p.rcs[2]) * u; }
+  }
+  p.wx += (tx - p.wx) * kf; p.wy += (ty - p.wy) * kf; p.wr += (tr - p.wr) * kr;
   let ox = p.wx, oy = p.wy, oz = -p.wr;
-  if (vf > 0.6) { ox += p.wr * vr; oy += p.wr * vu; oz = -p.wr * vf; }
+  if (vf > 0.6 && !(P.space && p.grip < 0.5)) { ox += p.wr * vr; oy += p.wr * vu; oz = -p.wr * vf; }
   p.surf.ele = clamp(aErr / P.qMax * 1.2 + (nz - 1) / P.gMax * 0.6, -1, 1);
 
   v.x += ax * h; v.y += ay * h; v.z += az * h;
-  p.pos.x += v.x * h; p.pos.y += v.y * h; p.pos.z += v.z * h;
-  rotate(p.quat, ox * h, oy * h, oz * h);
+  if (P.space) {                                           // round Earth: height changes trade against sideways speed, distance is measured on the ground
+    const r0 = RE + p.pos.y; p.pos.y += v.y * h; const k = r0 / (RE + p.pos.y), g = h * RE / r0; v.x *= k; v.z *= k; p.pos.x += v.x * g; p.pos.z += v.z * g;
+    rotate(p.quat, ox * h, oy * h, oz * h); p.heat = 1.4e-10 * Math.sqrt(rho) * V * V * V; if (track(p, v.x * g, v.z * g)) p.jumped = true;
+  } else { p.pos.x += v.x * h; p.pos.y += v.y * h; p.pos.z += v.z * h; rotate(p.quat, ox * h, oy * h, oz * h); }
   // The jet at high speed is alpha limited by g, so only flag a stall when it is also slow.
   const st = smooth(al, P.aStall * 0.82, P.aStall * 1.06) * (P.afterburner ? smooth(-V, -125, -85) : 1);
   p.stall += (st - p.stall) * (1 - Math.exp(-h / 0.12));
@@ -152,19 +178,27 @@ export function neutralG(p) {
   const V = Math.max(p.speed, 1), sg = p.vel.y / V, cg = Math.sqrt(Math.max(0.0001, 1 - sg * sg));
   const c = clamp(p.ax[4] / Math.max(cg, 0.15), -1, 1); // cos of bank about the velocity vector
   const t = smooth(c, 0.2, 0.45);
-  return cg * (c * (1 - t) + t / Math.max(c, 0.2));
+  return cg * (c * (1 - t) + t / Math.max(c, 0.2)) * (p.P.space ? netWeight(p) / G : 1);
 }
 
+const REL = 0.8; // <1 allows for the lag of the pitch loop itself
 /** Convert stick input into load factor + roll rate and step. Used by the player. */
 export function stepPilot(p, h, pitch, roll, yaw) {
   const P = p.P, s = p.stick, k = 1 - Math.exp(-h / 0.07);
   s.p += (pitch - s.p) * k; s.r += (roll - s.r) * k; s.y += (yaw - s.y) * (1 - Math.exp(-h / 0.12));
   const V = Math.max(p.speed, 1), gamma = Math.asin(clamp(p.vel.y / V, -1, 1));
   const n0 = neutralG(p);
-  p.relP = Math.abs(pitch) > 0.03 ? 0 : p.relP + h;
   p.relR = Math.abs(roll) > 0.03 ? 0 : p.relR + h;
   const sp = s.p * (0.55 + 0.45 * Math.abs(s.p));
-  let nz = sp >= 0 ? n0 + sp * (P.gMax - Math.min(n0, P.gMax)) : n0 + sp * (n0 - P.gMin);
+  // Easing off a pull: unload only as fast as the flight path swings up to meet the nose, so the nose stays where it was put
+  // instead of dropping back by the angle of attack.
+  const want = sp >= 0 ? sp * (P.gMax - Math.min(n0, P.gMax)) : sp * (n0 - P.gMin); let nx = s.nx || 0;
+  if (nx * want < 0 || Math.abs(want) >= Math.abs(nx)) nx = want;
+  else {
+    const got = Math.max(0, (p.g - n0) * Math.sign(nx)); if (Math.abs(nx) > got) nx = Math.sign(nx) * Math.max(got, Math.abs(want));
+    const tau = clamp(REL * V * P.mass / (0.5 * airDensity(p.pos.y) * V * V * P.S * P.CLa), 0.12, 1.6); nx += (want - nx) * (1 - Math.exp(-h / tau));
+  }
+  s.nx = nx; let nz = n0 + nx; p.relP = Math.abs(pitch) > 0.03 || Math.abs(nx) > 0.12 ? 0 : p.relP + h;
   if (p.relP < 0.4 || Math.abs(p.roll) > 1.15 || Math.abs(gamma) > 1.3) p.holdG = p.relP < 0.4 ? gamma : clamp(gamma, -0.5, 1.3);
   else {
     // Too slow with hands off: ease the nose down instead of mushing into a stall.
@@ -182,6 +216,7 @@ export function stepPilot(p, h, pitch, roll, yaw) {
     rate += clamp(wrapPi(p.holdR - p.roll) * 2, -0.4, 0.4);
   }
   p.surf.ail = s.r; p.surf.rud = s.y;
+  if (P.space && p.auto !== 'off') { nz = p.cmd.nz; rate = p.cmd.roll; }
   stepAir(p, h, nz, rate, s.y);
   p.surf.ele = clamp(p.surf.ele * 0.4 + s.p * 0.8, -1, 1);
 }
@@ -189,7 +224,7 @@ export function stepPilot(p, h, pitch, roll, yaw) {
 /** Rolling on the gear. Returns a crash cause or null. */
 export function stepGround(p, h, world, pitch, roll, yaw, brake) {
   const P = p.P, s = p.stick, k = 1 - Math.exp(-h / 0.08);
-  s.p += (pitch - s.p) * k; s.r += (roll - s.r) * k; s.y += (yaw - s.y) * k;
+  s.p += (pitch - s.p) * k; s.r += (roll - s.r) * k; s.y += (yaw - s.y) * k; s.nx = 0;
   p.surf.ail = s.r; p.surf.ele = s.p; p.surf.rud = s.y;
   const x = p.pos.x, z = p.pos.z, d = 6, g0 = world.heightAt(x, z);
   const fx = Math.sin(p.heading), fz = -Math.cos(p.heading), rx = -fz, rz = fx;

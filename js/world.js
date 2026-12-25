@@ -320,6 +320,10 @@ export class World {
   }
   /* --- heights for physics --- */
   heightAt(x, z) {
+    if (x < -HALF || x > HALF || z < -HALF || z > HALF) { // beyond the detailed map: the coarse ring, then open sea
+      const i = Math.floor((x + HALF) / WORLD) + 1, j = Math.floor((z + HALF) / WORLD) + 1; if (i < 0 || j < 0 || i > 2 || j > 2) return 0;
+      const f = this.far[(j * 3 + i) - (j * 3 + i > 4 ? 1 : 0)]; return f && f.H ? bil(f.H, f.n, (x - f.ox) / WORLD * (f.n - 1), (z - f.oz) / WORLD * (f.n - 1)) * .1 : 0;
+    }
     const u = (x + HALF) / 10240, v = (z + HALF) / 10240, i = Math.floor(u), j = Math.floor(v);
     if (i >= 0 && j >= 0 && i < 16 && j < 16) { const q = this.quads.get(keyOf(4, i, j)); if (q && q.H && q.n === 513) return bil(q.H, 513, (u - i) * 512, (v - j) * 512); }
     const a = (x + HALF) / 160 - .5, b = (z + HALF) / 160 - .5; return this.H ? bil(this.H, this.HN, a, b) : 0;
@@ -372,7 +376,7 @@ export class World {
     this.frame++; const p = cam.position, cx = p.x, cy = p.y, cz = p.z; this.leaves.length = 0;
     this.visit(this.root, cx, cy, cz);
     for (const f of this.far) {
-      if (f.st === 0 && this.inflight < 3 && this.ready > 20) { f.st = 1; const sz = WORLD; Promise.all([loadImg(`img/far/${f.x}_${f.y}.webp`), get(`hgt/far/${f.x}_${f.y}.bin`).then(b => geo(b, 257, 4, 320))]).then(([img, g]) => { const q = { ox: f.ox, oz: f.oz, size: sz, img, geo: geoTex(g), n: g.n, lo: g.lo, hi: g.hi }; f.nodes = [0, 1, 2, 3].map(i => this.node(9, 0, 0, f.ox + (i & 1) * sz / 2, f.oz + (i >> 1) * sz / 2, sz / 2, q, q)); f.st = 3; }).catch(() => { f.st = 0; }); }
+      if (f.st === 0 && this.inflight < 3 && this.ready > 20) { f.st = 1; const sz = WORLD; Promise.all([loadImg(`img/far/${f.x}_${f.y}.webp`), get(`hgt/far/${f.x}_${f.y}.bin`).then(b => geo(b, 257, 4, 320))]).then(([img, g]) => { const q = { ox: f.ox, oz: f.oz, size: sz, img, geo: geoTex(g), n: g.n, lo: g.lo, hi: g.hi }; f.nodes = [0, 1, 2, 3].map(i => this.node(9, 0, 0, f.ox + (i & 1) * sz / 2, f.oz + (i >> 1) * sz / 2, sz / 2, q, q)); f.n = g.n; f.H = Int16Array.from(g.H, h => h * 10); f.st = 3; }).catch(() => { f.st = 0; }); }
       if (f.nodes) this.leaves.push(...f.nodes);
     }
     this.pump(); this.ready = 0; for (const q of this.quads.values()) if (q.st === 3) this.ready++;

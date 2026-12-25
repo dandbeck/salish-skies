@@ -54,6 +54,12 @@ const finite = (p) => Number.isFinite(p.pos.x + p.pos.y + p.pos.z + p.vel.x + p.
   const end = []; for (const hz of [24, 60, 144]) { const s = mk('jet', { x: 0, y: 3000, z: 0, speed: 230 }); run(s, ctl({ roll: 0.4, pitch: 0.3 }), 4, null, 1 / hz); end.push(s.player.pos.clone()); }
   check('same path at 24/60/144 fps', end[0].distanceTo(end[1]) < 25 && end[2].distanceTo(end[1]) < 25, `${f1(end[0].distanceTo(end[1]))} / ${f1(end[2].distanceTo(end[1]))} m apart after 4 s`);
 }
+{ // let go of the stick after a pull: the nose stays put
+  let worst = 0, coast = 0; for (const [v, stick, t] of [[230, 1, 0.6], [230, 0.5, 1], [230, 1, 1.5], [150, 0.6, 1], [320, 0.6, 1]]) {
+    const s = mk('jet', { x: 0, y: 2000, z: 0, speed: v }), p = s.player; s.planes.length = 1; run(s, ctl(), 1); run(s, ctl({ pitch: stick }), t); const p0 = p.pitch; let hi = p0; run(s, ctl(), 3, () => { hi = Math.max(hi, p.pitch); worst = Math.max(worst, hi - p.pitch); }); coast = Math.max(coast, hi - p0);
+  }
+  check('nose stays where it is put', worst < 2 * DEG && coast < 6 * DEG, `drops back ${f1(worst / DEG)} deg, coasts ${f1(coast / DEG)} deg`);
+}
 { // loop
   const s = mk('jet', { x: 0, y: 2000, z: 0, speed: 260 }); let q = 0, mb = 0, gm = 0, prev = s.player.quat.clone();
   run(s, ctl({ throttle: 1, pitch: 1 }), 18, () => { q += prev.angleTo(s.player.quat); prev.copy(s.player.quat); mb = Math.max(mb, Math.abs(s.player.slip)); gm = Math.max(gm, s.player.g); });

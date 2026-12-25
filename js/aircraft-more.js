@@ -1,0 +1,112 @@
+// CT-114 Tutor (Snowbirds), CF-104X rocket Starfighter and the Raven spaceplane. One builder, three tables.
+import { kit, MOUNTS, GEAR_HEIGHT } from './aircraft.js';
+const { Builder, Atlas, spline, sect, range, clamp, lerp, smooth, num, makeParts, paintMaterial, glassMaterial, wingPt, sub, lines, streak, prng, rc, decalTexture, decalMaterial, leaf, addPilot, addMissile, makePlume, makeLights, shared, assemble, fighterAnim, newState, Q } = kit;
+const TAU = Math.PI * 2, { cos, sin, max, min, PI } = Math;
+const W = (Z, a, b, c0, c1, t0, t1 = t0, x = {}) => ({ le0: [a[0], a[1], a[2] - Z], le1: [b[0], b[1], b[2] - Z], c0, c1, t0, t1, ...x });
+
+const SPEC = {};
+{ // ------------------------------------------------------------------------------------------- CT-114 Tutor, 9.75 x 11.1 m
+  const Z = 4.6; SPEC.tutor = {
+    Z, name: 'CT-114', len: 9.35, radius: 7, body: [[0, 0.02, -0.12, -0.16, -0.14, 2, 2], [0.15, 0.17, 0.03, -0.34, -0.15, 2, 2], [0.6, 0.37, 0.16, -0.55, -0.18, 2, 2.1], [1.3, 0.56, 0.3, -0.7, -0.18, 2, 2.3], [2, 0.66, 0.4, -0.75, -0.16, 2.2, 2.5], [3, 0.7, 0.44, -0.75, -0.12, 2.3, 2.6], [4.2, 0.72, 0.48, -0.74, -0.1, 2.2, 2.6], [5.2, 0.69, 0.55, -0.7, -0.06, 2, 2.4], [6.2, 0.61, 0.53, -0.58, -0.02, 2, 2.2], [7.4, 0.48, 0.45, -0.36, 0.03, 2, 2], [8.6, 0.36, 0.37, -0.2, 0.07, 2, 2], [9.35, 0.29, 0.34, -0.2, 0.07, 2, 2]],
+    canopy: [[1.72, 0.02, 0.36, 0.34, 0.34, 2, 2], [1.9, 0.3, 0.52, 0.28, 0.28, 2.1, 2], [2.35, 0.52, 0.86, 0.2, 0.2, 2.2, 2], [2.95, 0.61, 1.07, 0.18, 0.18, 2.3, 2], [3.6, 0.6, 1.08, 0.2, 0.2, 2.3, 2], [4.2, 0.52, 0.93, 0.26, 0.26, 2.2, 2], [4.8, 0.36, 0.7, 0.36, 0.36, 2, 2], [5.3, 0.08, 0.57, 0.5, 0.5, 2, 2]], tint: ['#1c2224', 0.22], pilots: [[-0.27, 0.72, 3.05], [0.27, 0.72, 3.05]], suit: '#a3201d', helmet: '#c4221f',
+    wing: W(Z, [0.45, -0.44, 3.5], [5.5, -0.24, 3.95], 2.55, 1.35, 0.125, 0.11, { camber: 0.012 }), fin: W(Z, [0, 0.36, 6.75], [0, 1.72, 8.15], 2.1, 1.25, 0.09, 0.09, { n: [1, 0, 0] }), stab: W(Z, [0.02, 1.76, 8.1], [1.95, 1.76, 8.5], 1.25, 0.75, 0.09), stabTop: true,
+    intake: [[3.35, 0.13, -0.02, -0.42, -0.2, 2.6, 2.6, 0.83], [4, 0.16, 0.02, -0.46, -0.2, 2.6, 2.6, 0.81], [5, 0.17, 0.04, -0.42, -0.18, 2.4, 2.4, 0.72], [6.2, 0.1, 0.02, -0.3, -0.12, 2, 2, 0.58]],
+    noz: [[0, 0.07, 9.35, 0.27, 0.3]], gear: { nose: [1.75, 0.2, 0.13], main: [1.75, -0.45, 5.15, 0.27, 0.16] }, lights: [[5.52, -0.23, 4.4], 9.2],
+    paint(A, S) { // white with red wings and a blue-edged red flash, after the Snowbirds
+      const R = '#c3211f', B = '#1d3f8f', V = '#f3f3ee', p = (g, c, ...q) => { g.fillStyle = c; g.beginPath(); q.forEach((a) => g.lineTo(S(a[0]), a[1])); g.closePath(); g.fill(); };
+      const top = (g) => { g.fillStyle = V; g.fillRect(-20, 0, 40, 9); p(g, B, [0, 0.36], [2.4, 0.42], [3.4, 0.56], [6.5, 0.86], [6.5, 9], [0, 9]); p(g, R, [0, 0.44], [2.4, 0.5], [3.4, 0.66], [6.5, 0.98], [6.5, 9], [0, 9]); p(g, V, [3.4, 1.9], [6.6, 2.3], [6.6, 2.75], [3.4, 2.35]); p(g, B, [3.4, 1.78], [6.6, 2.18], [6.6, 2.3], [3.4, 1.9]); g.fillStyle = R; g.fillRect(S(7.9), 0.62, 3, 3); };
+      A.in('t', (g, H, px) => { top(g); g.fillStyle = '#23262a'; g.fillRect(S(0.75), 0, 1.0, 0.26); }); A.in('b', (g) => { g.fillStyle = R; g.fillRect(-20, 0, 40, 9); p(g, V, [0.8, 0], [3.2, 0.3], [4.0, 3.9], [4.5, 4.0], [5.2, 0.7], [7.6, 0.24], [8.9, 0]); p(g, B, [2.2, 0], [3.6, 0.16], [4.35, 2.6], [4.8, 0.45], [6.6, 0]); });
+      A.in('s', (g) => { g.fillStyle = V; g.fillRect(-20, -3, 40, 8); p(g, B, [0, -0.02], [2.4, -0.02], [4.6, 0.12], [9.6, 0.42], [9.6, -3], [0, -3]); p(g, R, [0, -0.1], [2.4, -0.1], [4.6, 0.02], [9.6, 0.30], [9.6, -3], [0, -3]); p(g, R, [6, 0.62], [9, 0.62], [10, 1.9], [7.6, 1.9]); p(g, V, [7.0, 0.62], [7.6, 0.62], [8.9, 1.9], [8.3, 1.9]); });
+    }, decals(g) { g.fillStyle = '#ffffff'; g.font = '800 190px "Arial Narrow",Arial,sans-serif'; g.fillText('5', 110, 110, 200); leaf(g, 330, 105, 92, '#c3211f'); g.fillStyle = '#1d3f8f'; g.font = '700 60px Arial,sans-serif'; g.fillText('CANADA', 256, 262, 480); g.fillStyle = '#c3211f'; g.font = 'italic 700 58px Georgia,serif'; g.fillText('Snowbirds', 256, 360, 480); },
+    marks: (S) => [['num', 'fin', 0.5, 0.42, 0.62], ['text2', 'side', 0.56, 0.18, 1.62, 1.5], ['text', 'side', 0.6, 0.3, 6.35, 1.3]],
+  };
+}
+{ // ------------------------------------------------------------------------------------------- CF-104X, 16.7 x 6.7 m
+  const Z = 8.9; SPEC.zoom = {
+    Z, name: 'CF-104X', len: 16.1, radius: 10, body: [[0, 0.015, -0.12, -0.15, -0.135, 2, 2], [0.9, 0.12, 0, -0.26, -0.13, 2, 2], [2.2, 0.28, 0.18, -0.43, -0.12, 2, 2], [3.6, 0.43, 0.37, -0.59, -0.1, 2, 2.1], [5, 0.52, 0.5, -0.69, -0.08, 2.1, 2.2], [6.5, 0.57, 0.56, -0.73, -0.06, 2.1, 2.2], [8, 0.64, 0.62, -0.77, -0.05, 2, 2.2], [10, 0.74, 0.68, -0.79, -0.04, 2, 2.1], [12, 0.72, 0.66, -0.75, -0.03, 2, 2], [14, 0.61, 0.58, -0.61, 0, 2, 2], [15.4, 0.51, 0.52, -0.49, 0.01, 2, 2], [16.1, 0.46, 0.48, -0.45, 0.02, 2, 2]],
+    canopy: [[4.25, 0.02, 0.44, 0.4, 0.4, 2, 2], [4.5, 0.2, 0.62, 0.36, 0.36, 2, 2], [5, 0.38, 0.96, 0.3, 0.3, 2.1, 2], [5.6, 0.43, 1.12, 0.3, 0.3, 2.1, 2], [6.3, 0.42, 1.1, 0.34, 0.34, 2.1, 2], [7, 0.34, 0.94, 0.42, 0.42, 2, 2], [7.9, 0.16, 0.7, 0.5, 0.5, 2, 2]], tint: ['#141a1e', 0.42], pilots: [[0, 0.82, 5.55]], suit: '#d8dadb', helmet: '#f2f3f3',
+    wing: W(Z, [0.62, 0.1, 8.5], [3.35, -0.24, 10.1], 3.95, 1.95, 0.036), fin: W(Z, [0, 0.52, 11.9], [0, 2.7, 14.1], 4.1, 2.05, 0.045, 0.045, { n: [1, 0, 0] }), stab: W(Z, [0.02, 2.72, 13.9], [1.85, 2.68, 15.0], 2.5, 1.1, 0.045), stabTop: true, ventral: W(Z, [0, -0.62, 12.4], [0, -1.12, 13.6], 2.4, 1.2, 0.05, 0.05, { n: [1, 0, 0] }),
+    intake: [[6.9, 0.17, 0.34, -0.42, -0.05, 2.3, 2.3, 0.74], [7.7, 0.24, 0.42, -0.5, -0.05, 2.3, 2.3, 0.76], [9.5, 0.22, 0.42, -0.5, -0.05, 2.2, 2.2, 0.72], [11.6, 0.08, 0.28, -0.36, -0.04, 2, 2, 0.66]], cone: [0.72, -0.04, 6.35, 0.95, 0.2],
+    noz: [[0, 0.02, 16.1, 0.43, 0.5]], rocket: [[0, 0.68, 15.75, 0.17, 0.22, 2.0]], rkFair: [0, 0.6, 12.6, 3.05, 0.25], gear: { nose: [4.2, 0.24, 0.14], main: [1.25, -0.5, 9.6, 0.34, 0.2] }, lights: [[3.4, -0.24, 11.2], 16], pitot: [0, -0.135, 0, 1.4], tipMsl: true,
+    paint(A, S) { // bare metal, white wings, black nose, red lightning flash
+      const p = (g, c, ...q) => { g.fillStyle = c; g.beginPath(); q.forEach((a) => g.lineTo(S(a[0]), a[1])); g.closePath(); g.fill(); }, M = '#c2c6c9';
+      const metal = (g) => { g.fillStyle = M; g.fillRect(-20, -3, 40, 12); const r = prng(3); for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(${r() < 0.5 ? '120,126,132' : '236,240,243'},${0.06 + r() * 0.16})`; g.fillRect(S(3 + r() * 13), -2 + r() * 5, 0.5 + r() * 1.3, 0.25 + r() * 0.5); } g.fillStyle = '#7d7268'; g.fillRect(S(14.3), -3, 4, 5.0); };
+      A.in('t', (g) => { metal(g); g.fillStyle = '#191b1d'; g.fillRect(-20, 0, S(2.4) + 20, 1); g.fillStyle = '#24272a'; g.fillRect(S(2.4), 0, 2.2, 0.24); g.fillStyle = '#f1f1ec'; g.fillRect(S(8.4), 0.86, 9, 4); g.fillStyle = '#c3211f'; g.fillRect(S(8.4), 2.75, 9, 0.35); });
+      A.in('b', (g) => { metal(g); g.fillStyle = '#191b1d'; g.fillRect(-20, 0, S(2.4) + 20, 1); g.fillStyle = '#f1f1ec'; g.fillRect(S(8.4), 0.86, 9, 4); });
+      A.in('s', (g) => { metal(g); g.fillStyle = '#191b1d'; g.fillRect(-20, -3, S(2.4) + 20, 8); p(g, '#ffffff', [2.4, -0.2], [5.4, 0.12], [5.3, -0.02], [12.8, 0.3], [12.6, -0.12], [6.2, -0.24], [6.4, -0.12]); p(g, '#c3211f', [2.4, -0.16], [5.7, 0.08], [5.5, -0.06], [12.6, 0.2], [12.4, -0.04], [6.0, -0.18], [6.2, -0.08]); p(g, '#f1f1ec', [11, 0.95], [19, 0.95], [19, 3], [11, 3]); g.fillStyle = '#c3211f'; g.fillRect(S(11), 2.3, 9, 0.5); });
+    }, decals(g) { leaf(g, 105, 105, 96, '#c3211f'); g.fillStyle = '#17191b'; g.font = '800 120px "Arial Narrow",Arial,sans-serif'; g.fillText('104X', 350, 105, 280); g.font = '700 62px Arial,sans-serif'; g.fillText('CANADA', 256, 262, 480); g.fillStyle = '#c3211f'; g.fillText('ROCKET', 256, 360, 300); },
+    marks: () => [['leaf', 'fin', 0.46, 0.42, 0.95], ['num', 'side', 0.55, 0.2, 3.35, 0.62], ['text', 'side', 0.74, 0.36, 8.7, 1.5]],
+  };
+}
+{ // ------------------------------------------------------------------------------------------- Raven, 18.5 x 11.2 m
+  const Z = 10.6; SPEC.raven = {
+    Z, name: 'Raven', len: 17.4, radius: 11, body: [[0, 0.06, -0.34, -0.44, -0.4, 2, 2], [0.35, 0.42, -0.06, -0.62, -0.42, 2, 2.6], [1.3, 0.82, 0.34, -0.78, -0.42, 2, 3.2], [2.6, 1.08, 0.62, -0.86, -0.42, 2, 3.8], [4.4, 1.3, 0.82, -0.9, -0.42, 2.1, 4.2], [7, 1.5, 1.0, -0.92, -0.42, 2.1, 4.4], [10, 1.62, 1.08, -0.92, -0.42, 2.1, 4.4], [13, 1.66, 1.08, -0.86, -0.38, 2.2, 4.2], [15.5, 1.62, 1.0, -0.74, -0.3, 2.4, 3.8], [17.4, 1.52, 0.86, -0.56, -0.1, 2.8, 3.4]],
+    canopy: [[2.35, 0.04, 0.6, 0.5, 0.5, 2, 2], [2.7, 0.42, 0.86, 0.46, 0.46, 2.1, 2], [3.4, 0.62, 1.28, 0.44, 0.44, 2.2, 2], [4.2, 0.68, 1.48, 0.5, 0.5, 2.2, 2], [5.1, 0.66, 1.48, 0.6, 0.6, 2.2, 2], [6.2, 0.56, 1.32, 0.7, 0.7, 2, 2], [7.6, 0.34, 1.1, 0.8, 0.8, 2, 2], [8.6, 0.06, 1.04, 0.96, 0.96, 2, 2]], glassTo: 5.4, tint: ['#0e1215', 0.55], pilots: [[0, 1.14, 4.3]], suit: '#e8803a', helmet: '#f4f4f2',
+    strake: W(Z, [0.9, -0.6, 3.0], [2.45, -0.56, 9.5], 14.2, 7.6, 0.03, 0.045), wing: W(Z, [2.4, -0.56, 9.4], [5.6, -0.42, 13.9], 7.7, 2.5, 0.05, 0.05), fin: W(Z, [2.55, -0.3, 12.7], [3.75, 2.5, 15.6], 4.2, 1.9, 0.055, 0.05, { n: [0.92, -0.39, 0] }), twin: true,
+    noz: [[0.95, -0.12, 17.4, 0.4, 0.42], [-0.95, -0.12, 17.4, 0.4, 0.42]], rocket: [[0, 0.3, 17.4, 0.42, 0.95, 3.4]], intakeBelly: true, gear: { nose: [3.4, 0.26, 0.16], main: [1.75, -0.7, 12.2, 0.4, 0.26] }, lights: [[5.62, -0.42, 15.5], 17.4],
+    paint(A, S) { // white above, black heat tiles below and along every leading edge
+      const p = (g, c, ...q) => { g.fillStyle = c; g.beginPath(); q.forEach((a) => g.lineTo(S(a[0]), a[1])); g.closePath(); g.fill(); }, V = '#eeefec', K = '#1b1c1f';
+      const tiles = (g, x0, x1, y0, y1, a) => { g.strokeStyle = `rgba(110,114,120,${a})`; g.lineWidth = 0.012; g.beginPath(); for (let x = x0; x < x1; x += 0.3) { g.moveTo(S(x), y0); g.lineTo(S(x), y1); } for (let y = y0; y < y1; y += 0.3) { g.moveTo(S(x0), y); g.lineTo(S(x1), y); } g.stroke(); const r = prng(9); for (let i = 0; i < 240; i++) { g.fillStyle = `rgba(${r() < 0.5 ? '8,8,10' : '70,72,78'},${r() * 0.35})`; g.fillRect(S(x0 + Math.floor(r() * (x1 - x0) / 0.3) * 0.3), y0 + Math.floor(r() * (y1 - y0) / 0.3) * 0.3, 0.29, 0.29); } };
+      A.in('t', (g, H, px) => { g.fillStyle = V; g.fillRect(-20, 0, 40, 9); p(g, K, [0, 0], [1.1, 0], [1.5, 0.9], [3.2, 1.05], [9.6, 2.62], [14.2, 5.3], [14.6, 9], [0, 9]); p(g, '#c3211f', [9.9, 1.75], [15.9, 1.75], [16.4, 2.05], [10.6, 2.05]); g.fillStyle = '#c9ccce'; g.fillRect(S(14.9), 3, 4, 3); lines(g, false, px, [...[6, 8, 10, 12, 14, 16].map((s) => [[S(s), 0], [S(s), 1.5]]), [[S(8.6), 0.62], [S(14), 0.62]], [[S(8.6), 0], [S(8.6), 0.62]], [[S(14), 0], [S(14), 0.62]]], 0.4); });
+      A.in('b', (g) => { g.fillStyle = K; g.fillRect(-20, 0, 40, 9); tiles(g, 0, 18, 0, 5.8, 0.5); });
+      A.in('s', (g, H, px) => { g.fillStyle = V; g.fillRect(-20, -3, 40, 8); p(g, K, [0, 5], [0.9, 5], [1.5, -0.12], [3, -0.42], [18, -0.42], [18, -3], [0, -3]); tiles(g, 0, 18, -1.1, -0.42, 0.5); p(g, '#c3211f', [2.4, -0.3], [17.5, -0.18], [17.5, -0.06], [2.4, -0.24]); p(g, K, [12.4, -0.3], [13.2, -0.3], [16.1, 2.6], [15.3, 2.6]); lines(g, false, px, [6, 8, 10, 12, 14, 16].map((s) => [[S(s), -0.4], [S(s), 0.9]]), 0.35); });
+    }, decals(g) { leaf(g, 105, 105, 96, '#c3211f'); g.fillStyle = '#1b1c1f'; g.font = '800 120px "Arial Narrow",Arial,sans-serif'; g.fillText('01', 350, 105, 200); g.font = '700 74px Arial,sans-serif'; g.fillText('CANADA', 256, 262, 480); g.font = 'italic 800 84px Arial,sans-serif'; g.fillText('RAVEN', 256, 360, 480); },
+    marks: () => [['leaf', 'fin', 0.5, 0.4, 1.15], ['text', 'side', 1.5, 0.28, 9.6, 2.6], ['text2', 'side', 1.2, 0.18, 5.6, 1.5]],
+  };
+}
+
+function build(kind, q) {
+  const D = SPEC[kind], Z = D.Z, S = (s) => s - Z, lo = q === 'low', BB = spline(D.body), CN = spline(D.canopy), W1 = D.wing, F = D.fin, T = D.stab, gh = GEAR_HEIGHT[kind], N = D.gear.nose, G = D.gear.main, orb = kind === 'raven';
+  const parts = makeParts({
+    ailR: [wingPt(W1, 0.55, 0.77), sub(wingPt(W1, 0.55, 0.77), wingPt(W1, 1, 0.77))], flapR: [wingPt(W1, 0.12, 0.77), sub(wingPt(W1, 0.12, 0.77), wingPt(W1, 0.54, 0.77))], ...(T ? { stabR: [wingPt(T, 0, 0.45), [1, 0, 0]] } : {}),
+    ...(D.twin ? { rudR: [wingPt(F, 0.05, 0.72), sub(wingPt(F, 0.05, 0.72), wingPt(F, 0.8, 0.72))] } : { rud: [wingPt(F, 0.05, 0.74), sub(wingPt(F, 0.05, 0.74), wingPt(F, 0.8, 0.74))] }), brake: [[0, 0.8, 0]], gearN: [[0, BB(N[0], 3) + 0.1, S(N[0])]], gearR: [[G[0], G[1], S(G[2])]], ...(D.tipMsl ? { m0R: [[3.4, 0, 0]] } : {}) });
+  const A = new Atlas(lo ? 512 : 1024, S(-0.1), S(max(D.len, F.le1[2] + Z + F.c1, T ? T.le1[2] + Z + T.c1 : 0) + 0.15), { t: [0, max(W1.le1[0], 2) + 0.1, 0, 380], b: [0, max(W1.le1[0], 2) + 0.1, 380, 700], s: [-1.15, F.le1[1] + 0.15, 700, 1014] }).begin(false); D.paint(A, S); A.noise('overlay', 0.10, 1.7, 0.7);
+  const b = new Builder(A, parts), rough = kind === 'zoom' ? 0.3 : 0.42, metal = kind === 'zoom' ? 0.55 : 0; b.paint('auto', rough, [1, 1, 1], metal);
+  const st = []; for (let s = 0; s < D.len; s += s < 1.4 ? 0.3 : 0.8) st.push(s); st.push(D.len); b.loft(BB, st, lo ? 16 : 26, Z);
+  if (D.pitot) { const [x, y, s, L] = D.pitot; b.flat('#b8bcc0', 0.35, 0.6).cyl([x, y, S(s) + 0.05], [x, y, S(s) - L], 0.03, 0.008, 6, false); }
+  if (D.rkFair) { const [x, y, s, L, r] = D.rkFair; b.paint('auto', rough, [1, 1, 1], metal).lathe([x, y, S(s)], [0, 0, 1], [[0, 0.02], [0.7, r * 0.8], [1.5, r], [L, r * 0.92]], 12); }
+  // engine pipes
+  const pipe = ([x, y, s, r, l], hot, dark) => { const n = lo ? 14 : 22; b.flat(hot, 0.35, 0.8).lathe([x, y, S(s) - 0.12], [0, 0, 1], [[0, r * 1.09], [l * 0.5, r * 1.05], [l, r * 0.98]], n); b.flat('#241f1b', 0.6, 0.3).lathe([x, y, S(s) - 0.12], [0, 0, 1], [[l, r * 0.98], [0, r * 0.9]], n); b.flat('#0b0a09', 0.9).lathe([x, y, S(s) - 0.12], [0, 0, 1], [[0, r * 0.9], [-0.05, 0.001]], n); };
+  for (const e of D.noz) pipe(e, '#7a6f66');
+  for (const [x, y, s, r, l, k] of D.rocket || []) { const n = lo ? 16 : 26, bell = (q) => [[0, r * 0.35 * q], [l * 0.25, r * 0.66 * q], [l * 0.6, r * 0.92 * q], [l, r * q]]; b.flat('#6d625a', 0.35, 0.85).lathe([x, y, S(s)], [0, 0, 1], bell(1.04), n); b.flat('#1d1815', 0.6, 0.3).lathe([x, y, S(s)], [0, 0, 1], bell(0.97).reverse(), n); }
+  { const r = range(0, TAU, 24).map((a) => sect(BB, D.len, a, Z)), c = [0, BB(D.len, 4), S(D.len)]; b.flat('#2a2724', 0.7, 0.3).grid([r, r.map((p) => [lerp(p[0], c[0], 0.99), lerp(p[1], c[1], 0.99), p[2] - 0.02])], { closed: true, orient: 1 }); }
+  b.mirror(() => {
+    if (D.intake) { const I = spline(D.intake), ss = D.intake.map((q) => q[0]), a = ss[0], ring = (s, k) => range(0, TAU, lo ? 12 : 18).map((t) => { const p = sect(I, s, t, Z), cx = I(s, 7), cy = I(s, 4); return [cx + (p[0] - cx) * k, cy + (p[1] - cy) * k, p[2]]; }); b.paint('auto', rough, [1, 1, 1], metal).grid(range(0, 1, 8).map((t) => ring(lerp(a, ss.at(-1), t), 1)), { closed: true, orient: 1 }); b.flat('#3a3e42', 0.6).grid([ring(a, 1), ring(a + 0.03, 0.9), ring(a + 0.4, 0.86)], { closed: true, orient: -1 }); b.flat('#070809', 0.95).grid([ring(a + 0.4, 0.86), ring(a + 0.7, 0.01)], { closed: true, orient: -1 }); }
+    if (D.cone) { const [x, y, s, L, r] = D.cone; b.flat('#a9adb0', 0.35, 0.5).lathe([x, y, S(s)], [0, 0, 1], [[0, 0.005], [L * 0.6, r * 0.62], [L, r]], 12); }
+    if (D.intakeBelly) { b.flat('#26282b', 0.7); const y = -0.9, z0 = S(7.4), z1 = S(12.6); b.grid([[0.35, z0, 0], [0.35, z0 + 0.02, 0.32], [0.35, z0 + 1.6, 0.34], [0.35, z1, 0.02]].map(([x, z, d]) => [[0.28, y + 0.05, z], [0.32, y - d, z], [1.12, y - d, z], [1.18, y + 0.05, z]]), { orient: -1 }); b.flat('#060607', 0.95).box(0.72, y - 0.14, z0 + 0.0, 0.74, 0.25, 0.03); }
+    if (D.strake) b.paint('tb', 0.5).wing({ ...D.strake, nu: 5, nv: 9, v1: 0.86 });
+    const V = { v0: 0, v1: 0.765 }; b.paint('tb', rough, [1, 1, 1], metal * 0.4).wing({ ...W1, ...V, nu: 4, nv: lo ? 5 : 7, tip: 0.8 }).wing({ ...W1, u0: 0, u1: 0.115, v0: 0.765, v1: 1, nu: 1, nv: 2 }); b.bone('flapR').wing({ ...W1, u0: 0.12, u1: 0.54, v0: 0.772, v1: 1, nu: 1, nv: 2 }); b.bone('ailR').wing({ ...W1, u0: 0.55, u1: 0.985, v0: 0.772, v1: 1, nu: 1, nv: 2 }); b.bone(0);
+    if (T) { b.bone('stabR').paint('tb', rough).wing({ ...T, nu: 3, nv: 6, tip: 0.6 }).bone(0); }
+    if (D.twin) { b.paint('s', rough).wing({ ...F, v1: 0.71, nu: 4, nv: 6, tip: 0.5 }); b.bone('rudR').wing({ ...F, u0: 0.03, u1: 0.95, v0: 0.72, v1: 1, nu: 1, nv: 2 }).bone(0); }
+    if (D.tipMsl) { const w = wingPt(W1, 1, 0.3); b.flat('#d6d8d8', 0.4).box(w[0] + 0.05, w[1], w[2] + 0.35, 0.1, 0.09, 1.7); b.bone('m0R'); addMissile(b, w[0] + 0.19, w[1], w[2] + 0.35, 2.9, 0.065, { seg: lo ? 6 : 10 }); b.bone(0); }
+    if (orb) { b.flat('#101113', 0.8); for (const [y, s] of [[-0.02, 1.35], [0.12, 1.7]]) b.lathe([sect(BB, s, 0.75, Z)[0] - 0.02, sect(BB, s, 0.75, Z)[1], S(s)], [0.7, 0.7, 0], [[0, 0.07], [0.035, 0.06], [0.036, 0.001]], 8); }   // thruster ports
+    const wy = -gh + G[3], wx = G[0] + 0.1; b.bone('gearR').flat('#d9dcdc', 0.45, 0.2).cyl([G[0], G[1], S(G[2])], [wx, wy, S(G[2]) + 0.1], 0.075, 0.06, 7).cyl([G[0] - 0.1, G[1], S(G[2]) - 0.5], [wx - 0.02, wy + 0.4, S(G[2]) + 0.05], 0.035, 0.03, 5); b.wheel(wx + 0.12, wy, S(G[2]) + 0.1, G[3], G[4], lo ? 12 : 18); b.bone(0);
+  });
+  if (!D.twin) { b.paint('s', rough, [1, 1, 1], metal * 0.4).wing({ ...F, v1: 0.735, nu: 4, nv: 6, tip: 0.5 }); b.bone('rud').wing({ ...F, u0: 0.03, u1: 0.93, v0: 0.745, v1: 1, nu: 1, nv: 2 }).bone(0); }
+  if (D.ventral) b.paint('s', rough).wing({ ...D.ventral, nu: 1, nv: 5 });
+  { const y0 = BB(N[0], 3) + 0.1, y1 = -gh + N[1]; b.bone('gearN').flat('#d9dcdc', 0.45, 0.2).cyl([0, y0, S(N[0])], [0, y1 + 0.02, S(N[0]) + 0.05], 0.06, 0.05, 7); if (kind === 'raven') { b.wheel(0.15, y1, S(N[0]) + 0.05, N[1], N[2], 14); b.wheel(-0.15, y1, S(N[0]) + 0.05, N[1], N[2], 14); } else b.wheel(0, y1, S(N[0]) + 0.05, N[1], N[2], 14); b.bone(0); }
+  // cockpit tub, crew and canopy
+  const c0 = D.canopy[0][0], c1 = D.glassTo || D.canopy.at(-1)[0] - 0.5, tub = range(c0 + 0.2, c1 - 0.1, 5); b.flat('#16181b', 0.85).grid(tub.map((s) => range(-1, 1, 4).map((t) => [t * CN(s, 1) * 0.93, max(BB(s, 2) + 0.012, CN(s, 3) + 0.05) - t * t * 0.09, S(s)])), { orient: -1 });
+  for (const [x, y, s] of D.pilots) { b.flat('#121416', 0.8).ellipsoid(x, y - 0.42, S(s) - 0.78, 0.3, 0.17, 0.3, 8, 4); addPilot(b, [x, y, S(s)], { lod: lo ? 1 : 0, helmet: D.helmet, suit: D.suit }); }
+  const strip = (s0, s1, n = 1) => b.loft(CN, range(s0, s1, n), lo ? 10 : 16, Z, { a0: 0, a1: PI, inflate: 0.012 }); b.paint('auto', rough, [1, 1, 1], metal);
+  if (kind === 'tutor') b.flat('#f3f3ee', 0.4); strip(c0, c0 + 0.12); const bow = lerp(c0, c1, 0.34); strip(bow, bow + 0.07); strip(c1, D.canopy.at(-1)[0], 6);
+  const gl = new Builder(null, parts); gl.flat('#ffffff').loft(CN, range(c0 + 0.05, c1, 10), lo ? 14 : 20, Z, { a0: 0, a1: PI });
+  // markings
+  const d = new Builder(null, parts), R4 = { leaf: rc(6, 6, 198, 198), num: kind === 'tutor' ? rc(30, 20, 160, 180) : rc(220, 30, 270, 150), text: rc(10, 215, 492, 90), text2: rc(10, 315, 492, 90) }; d.flat('#ffffff', 0.5);
+  for (const sd of [1, -1]) for (const m of D.marks(S)) { const r = R4[m[0]], as = r[3] / r[2]; if (m[1] === 'fin') { const p = wingPt(F, m[2], m[3]); b.decal(d, r, [(D.twin ? sd : 1) * p[0] + sd * 0.12, p[1], p[2]], [0, 0, -sd], [0, 1, 0], m[4], m[4] * as, { nx: 3, ny: 3, reach: 0.8 }); } else b.decal(d, r, [sd * m[2], m[3], S(m[4])], [0, 0, -sd], [0, 1, 0], m[5], m[5] * as, { nx: 5, ny: 3, reach: 1.6 }); }
+  b.bakeAO((n) => /^(m\d|gear)/.test(n), lo ? 0.3 : 0.22);
+  return { parts, geo: b.geometry(), mat: paintMaterial(A.textures(8)), decGeo: d.geometry(), decMat: decalMaterial(decalTexture(lo ? 256 : 512, (g) => { g.textAlign = 'center'; g.textBaseline = 'middle'; D.decals(g); })), glassGeo: gl.geometry(), glassMat: glassMaterial({ color: D.tint[0], opacity: D.tint[1], edge: 0.8 }) };
+}
+function make(kind, opts) {
+  const D = SPEC[kind], q = Q(opts), sh = shared(kind + (q === 'low' ? 'l' : 'h'), () => build(kind, q)), { g, rig, transparents } = assemble(sh, D.radius, D.name), steps = q === 'low' ? 7 : q === 'med' ? 10 : 14, Z = D.Z;
+  const plume = makePlume(MOUNTS[kind].engines, D.noz[0][3] * 0.92, { steps, len: 4.6, glowDepth: -0.45 }); g.add(plume.mesh); transparents.push(plume.mesh); let rk = null;
+  if (D.rocket) { rk = makePlume(D.rocket.map((r) => [r[0], r[1], r[2] - Z + r[4]]), D.rocket[0][3] * 0.95, { steps: steps + 2, len: 6 * D.rocket[0][5] / 2, core: '#fff4e0', mid: '#ffb46a', edge: '#8fb4ff', gain: 4.2, glowDepth: -0.3 * D.rocket[0][4] }); g.add(rk.mesh); transparents.push(rk.mesh); }
+  const [t, tail] = D.lights, fz = D.fin.le1[2] + D.fin.c1 * 0.6, lights = makeLights([[t[0], t[1], t[2] - Z, '#19ff6a', 0.7], [-t[0], t[1], t[2] - Z, '#ff1c14', 0.7], [0, 0.4, tail - Z, '#ffffff', 0.35], [0, spline(D.body)(6, 3) - 0.05, 6 - Z, '#ff2014', 1.2], [0, -GEAR_HEIGHT[kind] + 0.75, D.gear.nose[0] - Z - 0.1, '#fff3da', 1.6]]); g.add(lights.mesh); transparents.push(lights.mesh);
+  const st = newState(), cfg = { stores: D.tipMsl ? 2 : 0 }, api = { object: g, canopy: 1, pit: 1, plume: plume.mesh, transparents, gearHeight: GEAR_HEIGHT[kind], update(dt, p, env) {
+    p = p || {}; dt = min(dt || 0, 0.1); st.t += dt; fighterAnim(rig, dt, p, st, cfg); rig.set('rud', st.rud * 0.45); if (!D.stab) { const e = -st.ele * 0.34; rig.set('flapR', e + st.flaps * 0.25); rig.set('flapL', e + st.flaps * 0.25); rig.set('ailR', e - st.ail * 0.32); rig.set('ailL', e + st.ail * 0.32); } rig.flush();
+    const air = clamp(1 - (num(p.pos?.y) - 20000) / 12000); plume.set(dt, clamp(num(p.ab)) * air, num(p.throttle) * air, 0.95, env); rk?.set(dt, clamp(num(p.burn)), num(p.burn), 1, env); if (rk) { const w = 1 + 1.6 * smooth(15000, 90000, num(p.pos?.y)); rk.mesh.scale.set(1, 1, 1); rk.mesh.material.uniforms.uRad.value = D.rocket[0][3] * 0.95 * w; }
+    const I = lights.I; I[0] = I[1] = 3.2; I[2] = 2; I[3] = st.t % 1.2 < 0.07 ? 14 : 0; I[4] = num(p.gear) > 0.9 ? 9 : 0; lights.flush(env);
+  }, dispose() { plume.dispose(); rk?.dispose(); lights.dispose(); rig.dispose(); sh.release(); g.removeFromParent(); } };
+  api.update(0, null, null); return api;
+}
+export const createTutor = (o) => make('tutor', o), createZoom = (o) => make('zoom', o), createRaven = (o) => make('raven', o);

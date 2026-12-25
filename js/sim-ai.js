@@ -170,7 +170,7 @@ export function thinkFighter(sim, p, dt) {
     }
   }
 
-  const shooter = p.team === 0 || a.token || t !== sim.player;
+  const shooter = p.team === 0 || a.token || !sim._human(t);
   if (!shooter) {
     // wait for a turn: hang off to one side behind the target
     const s = a.slot % 2 ? 1 : -1;
@@ -179,7 +179,7 @@ export function thinkFighter(sim, p, dt) {
     a.g = Math.min(hard, 4.5); return;
   }
   a.atkT += off > 0.5 && R < 2500 ? dt : dt * 0.3;
-  if (a.atkT > S.attackT * (1 + sk * 0.3) && t === sim.player) { a.mode = 'extend'; a.t = 0; return; }
+  if (a.atkT > S.attackT * (1 + sk * 0.3) && sim._human(t)) { a.mode = 'extend'; a.t = 0; return; }
   if (R < 260 && off > 0.3) { // too close: slide off to the side
     setDir(a, dx + na[0] * R * a.side, dy + R * 0.9, dz + na[2] * R * a.side); holdSpeed(p, t.speed * 0.9, false); return;
   }

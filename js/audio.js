@@ -1,6 +1,7 @@
 // All sound is synthesised with WebAudio: a few looping beds whose gains follow the sim, plus short one-shots.
 // new GameAudio({context}) accepts an existing (Offline)AudioContext, which the tests use.
 
+import { airDensity } from './sim-flight.js';
 import { CLIPS, seconds } from './voice-lines.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -189,9 +190,10 @@ export class GameAudio {
     if (this._acc < 0.03) return;
     this._acc = 0;
     const p = sim && sim.player, ms = sim && sim.mission;
+    const thin = p && p.pos.y > 12000 ? clamp(Math.sqrt(airDensity(p.pos.y) / 0.31), 0, 1) : 1;               // hardly any air, hardly any sound from outside
     const live = p && p.alive !== false ? 1 : 0, cess = !!p && p.kind === 'cessna';
     const inside = view === 'cockpit' || view === 'hud';
-    const v = p ? fin(p.speed) : 0, thr = p ? clamp(fin(p.throttle), 0, 1) : 0, ab = p ? clamp(fin(p.ab), 0, 1) : 0;
+    const v = p ? fin(p.speed) : 0, thr = p ? clamp(fin(p.throttle), 0, 1) : 0, ab = p ? clamp(Math.max(fin(p.ab) * (p.P && p.P.space && p.pos.y > 30000 ? 0 : 1), fin(p.burn)), 0, 1) : 0;
     let rpm = p ? clamp(fin(p.rpm, thr), 0, 1) : 0;
     if (ms && ms.phase === 'canopy') rpm = Math.max(0.12 + 0.28 * smooth(fin(ms.t) / 5.5), rpm * smooth(fin(ms.t) / 5.5));   // audible spool-up to idle
 
@@ -207,7 +209,7 @@ export class GameAudio {
     this._set(this.cabin.frequency, inside ? 11000 * Math.pow(shut / 11000, seal) : 17000, 0.1);
     this._set(this.cabinG.gain, inside ? 1.15 - 0.35 * seal : 1, 0.1);
 
-    const J = live && !cess ? 1 : 0, pw = rpm * rpm;
+    const J = live && !cess ? (inside ? (p.burn > 0.02 ? 0.85 : 0.12 + 0.88 * thin) : Math.max(0.04, thin)) : 0, pw = rpm * rpm;
     this._set(this.jRumble.g.gain, J * (0.14 + 0.36 * pw)); this._set(this.jRumble.f.frequency, 130 + 330 * rpm);
     this._set(this.jBody.g.gain, J * (0.03 + 0.17 * pw)); this._set(this.jBody.f.frequency, 380 + 900 * rpm);
     this._set(this.jHiss.g.gain, J * (0.008 + 0.035 * pw));
@@ -222,7 +224,7 @@ export class GameAudio {
     this._set(this.p1.frequency, fire / 2, 0.12); this._set(this.p2.o.frequency, fire, 0.12);
     this._set(this.prop.g.gain, C * (0.025 + 0.06 * rpm)); this._set(this.propAm.gain, C * (0.05 + 0.18 * rpm)); this._set(this.prop.f.frequency, 260 + 420 * rpm);
 
-    const q = clamp(v / (cess ? 75 : 300), 0, 1.6), aoa = p ? Math.abs(fin(p.aoa)) : 0, brk = p ? fin(p.brake) : 0;
+    const q = clamp(v * thin / (cess ? 75 : 300), 0, 1.6), aoa = p ? Math.abs(fin(p.aoa)) : 0, brk = p ? fin(p.brake) : 0;
     this._set(this.wind.g.gain, live * (q * q * (cess ? 0.13 : 0.15) * (1 + brk * 0.6) + (inside ? 0.02 * (1 - seal) : 0)), 0.12);
     this._set(this.wind.f.frequency, 320 + 900 * q, 0.12);
     const load = p ? clamp((Math.abs(fin(p.g, 1)) - 4) / 5, 0, 1) : 0, gnd = !!p && p.onGround;

@@ -14,7 +14,7 @@ const KEYMAP = {
 };
 const EDGEMAP = {
   KeyM: 'missile', Enter: 'missile', NumpadEnter: 'missile', KeyX: 'flare',
-  KeyT: 'cycleTarget', Tab: 'cycleTarget', KeyG: 'gear', KeyV: 'flaps', KeyZ: 'weapon',
+  KeyT: 'cycleTarget', Tab: 'cycleTarget', KeyG: 'gear', KeyV: 'flaps', KeyZ: 'weapon', Period: 'faster', Comma: 'slower',
   Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5,
 };
 const UIMAP = { KeyC: 'camera', KeyH: 'hud', KeyN: 'mute', KeyP: 'pause', Escape: 'pause', KeyL: 'map' };
@@ -22,6 +22,7 @@ const WEAPONS = { missile: 1, flare: 1, cycleTarget: 1, weapon: 1 };
 
 const svg = (d, extra = '') => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/>${extra}</svg>`;
 const TRUCK = svg('M2 11l2-4h7l2.500 4H21l1 2v2H2zM11 7v4', '<circle cx="7" cy="17" r="3.4"/><circle cx="17" cy="17" r="3.4"/>');
+const SMOKE = svg('M3 17c2-3 4 1 6-1s-1-5 2-6 3 2 5 0 0-5 4-5M8 20c3-2 5 0 7-2s1-4 5-5');
 const ICON = {
   weapon: svg('M4 9h13l-3-3M20 15H7l3 3'),
   fire: svg('M12 2v6M12 16v6M2 12h6M16 12h6', '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>'),
@@ -33,6 +34,7 @@ const ICON = {
   gear: svg('M12 3v9M8 3h8', '<circle cx="12" cy="16.500" r="4"/>'),
   camera: svg('M3 8h4l2-3h6l2 3h4v11H3z', '<circle cx="12" cy="13" r="3.5"/>'),
   pause: svg('M8.500 5v14M15.500 5v14'),
+  time: svg('M4 6l8 6-8 6zM12 6l8 6-8 6z'),
 };
 
 const CSS = `
@@ -64,7 +66,10 @@ const CSS = `
 .fi:not(.ga) .fi-flaps{display:none}
 .fi.ga .fi-brake{--x:140px;--y:0px;width:58px;height:58px}
 .fi-top{top:var(--t);bottom:auto;width:48px;height:48px;border-radius:14px}
-.fi-pause{--x:0px}.fi-camera{--x:56px}.fi-gear{--x:112px}
+.fi-pause{--x:0px}.fi-camera{--x:56px}.fi-gear{--x:112px}.fi-time{--x:168px}.fi-time svg{width:17px;height:17px}.fi-time span{font-size:12px}
+.fi.kids .fi-time{display:none}
+.fi.ga.smk .fi-fire{display:flex;--x:140px;--y:66px;width:64px;height:64px;background:rgba(12,22,30,.30);border-color:rgba(236,250,242,.38)}
+.fi.rv .fi-w:not(.fi-weapon){display:none}.fi.rv .fi-weapon{--x:64px;--y:0px;width:78px;height:64px}.fi.rv .fi-brake{--x:150px;--y:0px}
 .fi-thr{position:absolute;right:calc(var(--r) - 6px);bottom:var(--b);width:58px;height:min(52vh,236px)}
 .fi-thr i{position:absolute;left:18px;right:18px;top:0;bottom:0;border-radius:11px;background:rgba(12,22,30,.32);border:1px solid rgba(236,250,242,.38);overflow:hidden;pointer-events:none}
 .fi-thr i b{position:absolute;left:0;right:0;bottom:0;height:100%;transform-origin:50% 100%;background:linear-gradient(0deg,rgba(200,255,218,.30),rgba(200,255,218,.55))}
@@ -87,7 +92,8 @@ const CSS = `
  .fi-brake{--x:-3px;--y:256px}
  .fi.ga .fi-brake{--x:67px;--y:78px}
  .fi-thr{height:236px}
- .fi-camera{--x:0px;top:calc(var(--t) + 56px)}.fi-gear{--x:0px;top:calc(var(--t) + 112px)}
+ .fi-camera{--x:0px;top:calc(var(--t) + 56px)}.fi-gear{--x:0px;top:calc(var(--t) + 112px)}.fi-time{--x:0px;top:calc(var(--t) + 168px)}
+ .fi.ga.smk .fi-fire{--x:62px;--y:146px}.fi.rv .fi-brake{--x:67px;--y:78px}
 }
 @media (orientation:landscape) and (max-height:350px){
  .fi-fire{width:74px;height:74px}.fi-missile{--y:82px;--x:72px;width:54px;height:54px}.fi-flare{--x:146px}.fi-cycleTarget{--x:136px;--y:60px}.fi-brake{--x:206px}.fi-weapon{--x:136px;--y:114px;height:42px}
@@ -109,7 +115,7 @@ export class Input {
     this.settings = Object.assign({ invertPitch: false, mouse: false, sensitivity: 1 }, opts.settings);
     this.controls = {
       pitch: 0, roll: 0, yaw: 0, throttle: 0, boost: false, fire: false, brake: false,
-      missile: false, flare: false, cycleTarget: false, gear: false, flaps: false, weapon: 0,   // weapon: 1..5 or 'next'
+      missile: false, flare: false, cycleTarget: false, gear: false, flaps: false, time: 0, weapon: 0,   // weapon: 1..5 or 'next'
     };
     /** Smoothed head look, radians: yaw + = right, pitch + = up. Follows drags, springs to 0 on release. */
     this.look = { yaw: 0, pitch: 0, active: false };
@@ -142,12 +148,15 @@ export class Input {
   _emit(type, a, b) { const l = this._cbs[type]; if (l) for (let i = 0; i < l.length; i++) l[i](a, b); }
 
   /** Kids' mode: one big truck button and the stick. */
-  setKids(b) { this.kids = !!b; this.layer.classList.toggle('kids', this.kids); this._btn.fire.querySelector('svg').outerHTML = b ? TRUCK : ICON.fire; }
+  setKids(b) { this.kids = !!b; this.layer.classList.toggle('kids', this.kids); this._fireIcon(); }
+  _fireIcon() { this._btn.fire.querySelector('svg').outerHTML = this.kids ? TRUCK : this.smoke ? SMOKE : ICON.fire; }
 
   setAircraft(kind) {
-    this.kind = kind === 'cessna' ? 'cessna' : 'jet';
-    this.armed = this.kind === 'jet';
-    this.layer.classList.toggle('ga', !this.armed);
+    this.kind = kind || 'jet';
+    this.armed = this.kind !== 'cessna' && this.kind !== 'tutor' && this.kind !== 'raven';
+    this.burner = this.kind !== 'cessna' && this.kind !== 'tutor'; this.auto = this.kind === 'raven'; this.smoke = this.kind === 'tutor';
+    for (const [c, on] of [['ga', !this.burner], ['smk', this.smoke], ['rv', this.auto]]) this.layer.classList.toggle(c, on);
+    this._fireIcon(); this._shown.wpn = ''; this._btn.weapon.lastChild.textContent = this.auto ? 'AUTO' : ''; this._btn.fire.lastChild.textContent = this.smoke ? 'SMOKE' : '';
     this.releaseAll();
   }
 
@@ -175,7 +184,7 @@ export class Input {
     this._mMoved = false; this.mouseStick.x = this.mouseStick.y = 0;
     const c = this.controls;
     c.pitch = c.roll = c.yaw = 0;
-    c.fire = c.brake = c.missile = c.flare = c.cycleTarget = c.gear = c.flaps = false; c.weapon = 0;
+    c.fire = c.brake = c.missile = c.flare = c.cycleTarget = c.gear = c.flaps = false; c.weapon = c.time = 0;
     this._placeStick();
   }
 
@@ -205,7 +214,7 @@ export class Input {
       flare: btn('flare', 'Flares', 'fi-w cnt'), cycleTarget: btn('cycleTarget', 'Next target', 'fi-w'),
       brake: btn('brake', 'Brake'), missile: btn('missile', 'Fire missile', 'fi-w cnt'), fire: btn('fire', 'Guns', 'fi-w cnt'),
       weapon: btn('weapon', 'Switch weapon', 'fi-w cnt'),
-      flaps: btn('flaps', 'Flaps', 'cnt'), gear: btn('gear', 'Landing gear', 'fi-top'),
+      flaps: btn('flaps', 'Flaps', 'cnt'), gear: btn('gear', 'Landing gear', 'fi-top'), time: btn('time', 'Speed up time', 'fi-top cnt'),
       camera: btn('camera', 'Change camera', 'fi-top'), pause: btn('pause', 'Pause', 'fi-top'),
     };
     const t = this._thr = document.createElement('div'); t.className = 'fi-thr'; t.dataset.b = 'thr';
@@ -340,7 +349,8 @@ export class Input {
 
   _edge(name) {
     if (typeof name === 'number') { if (this.armed) this.controls.weapon = name; return; }
-    if (WEAPONS[name] && !this.armed) return;
+    if (name === 'faster' || name === 'slower' || name === 'time') { this.controls.time = name === 'slower' ? -1 : 1; return; }
+    if (WEAPONS[name] && !this.armed && !(this.auto && name === 'weapon')) return;
     if (name === 'weapon') { this.controls.weapon = 'next'; return; }
     this.controls[name] = true;
   }
@@ -356,7 +366,7 @@ export class Input {
       p = { type: 'thr', el: null, y0: e.clientY, t0: this.controls.throttle };
       const r = this._thr.getBoundingClientRect(), v = clamp((r.bottom - e.clientY) / r.height, 0, 1);
       if (Math.abs(v - p.t0) > 0.14) {                      // tapped away from the handle: jump there
-        this.setThrottle(this.armed && v > AB_DETENT && v < 0.94 ? AB_DETENT : v); p.t0 = this.controls.throttle;
+        this.setThrottle(this.burner && v > AB_DETENT && v < 0.94 ? AB_DETENT : v); p.t0 = this.controls.throttle;
       }
     } else if (id) {
       p = { type: id, el };
@@ -396,7 +406,7 @@ export class Input {
     if (p.type === 'stick') this._stickTo(e.clientX - this._rect.l, e.clientY - this._rect.t);
     else if (p.type === 'thr') {
       let v = p.t0 + (p.y0 - e.clientY) / this._thrH;
-      if (this.armed) {                             // detent: 14 px of extra travel to push through into afterburner
+      if (this.burner) {                             // detent: 14 px of extra travel to push through into afterburner
         const g = 14 / this._thrH;
         if (p.t0 <= AB_DETENT) v = v <= AB_DETENT ? v : v < AB_DETENT + g ? AB_DETENT : v - g;
         else v = v >= AB_DETENT ? v : v > AB_DETENT - g ? AB_DETENT : v + g;
@@ -448,12 +458,12 @@ export class Input {
       g.thr = val(5) - val(4);
       g.y = (held(15) ? 1 : 0) - (held(14) ? 1 : 0);
       if (hit(0)) this._edge('missile'); if (hit(1)) this._edge('flare'); if (hit(2)) this._edge('cycleTarget');
-      if (hit(12)) this._edge(this.armed ? 'weapon' : 'flaps'); if (hit(13)) this._edge('gear');
+      if (hit(12)) this._edge(this.armed || this.auto ? 'weapon' : 'flaps'); if (hit(13)) this._edge('gear'); if (hit(11)) this._edge('faster');
       if (hit(3)) this._emit('camera'); if (hit(8)) this._emit('hud'); if (hit(9)) this._emit('pause');
     } else {
       g.fire = held(0);
       if (hit(1)) this._edge('missile'); if (hit(2)) this._edge('flare'); if (hit(3)) this._edge('cycleTarget');
-      if (hit(4)) this._emit('camera'); if (hit(5) && this.armed) this._edge('weapon'); if (hit(9)) this._emit('pause');
+      if (hit(4)) this._emit('camera'); if (hit(5)) this._edge('weapon'); if (hit(9)) this._emit('pause');
     }
   }
 
@@ -465,7 +475,7 @@ export class Input {
     if (pl && pl !== this._player) {                // new sortie: adopt the spawn throttle
       this._player = pl;
       if (Number.isFinite(pl.throttle)) this.setThrottle(pl.throttle);
-      if (pl.kind && (pl.kind === 'cessna') === this.armed) this.setAircraft(pl.kind);
+      if (pl.kind && pl.kind !== this.kind) this.setAircraft(pl.kind);
     }
     this._pollPad(dt);
     if (!this.visible) return;
@@ -508,12 +518,12 @@ export class Input {
     const dThr = clamp((a.thrUp ? 1 : 0) - (a.thrDn ? 1 : 0) + g.thr, -1, 1);
     if (dThr) {
       const t0 = c.throttle; let t = t0 + dThr * dt * 0.55;
-      if (this.armed && t0 < AB_DETENT && t >= AB_DETENT) { t = AB_DETENT; this._detent = 0.22; }
+      if (this.burner && t0 < AB_DETENT && t >= AB_DETENT) { t = AB_DETENT; this._detent = 0.22; }
       else if (this._detent > 0 && t0 === AB_DETENT && dThr > 0) { this._detent -= dt; t = AB_DETENT; }
       this.setThrottle(t);
     } else this._detent = 0;
-    c.boost = this.armed && c.throttle > 0.995;                             // partial burner comes from throttle > 0.9
-    c.fire = this.armed && !!(a.fire || this._tFire || this._mFire || g.fire);
+    c.boost = this.burner && c.throttle > 0.995;                             // partial burner comes from throttle > 0.9
+    c.fire = (this.armed || this.smoke) && !!(a.fire || this._tFire || this._mFire || g.fire);
     c.brake = !!(a.brake || this._tBrake || g.brake);
 
     if (this.isTouch) this._paint(sim, pl);
@@ -526,12 +536,12 @@ export class Input {
       this._thrFill.style.transform = `scaleY(${c.throttle.toFixed(3)})`;
       this._thrKnob.style.transform = `translateY(${((1 - c.throttle) * this._thrH).toFixed(1)}px)`;
       this._thrKnob.textContent = t;
-      this._thr.classList.toggle('ab', this.armed && c.throttle > AB_DETENT + 0.001);
+      this._thr.classList.toggle('ab', this.burner && c.throttle > AB_DETENT + 0.001);
     }
     if (!pl) return;
-    const lk = sim.lock >= 1;
+    const lk = sim.lock >= 1, wx = sim.warp || 1; if (d.warp !== wx) { d.warp = wx; this._btn.time.lastChild.textContent = '×' + wx; this._btn.time.classList.toggle('lk', wx > 1); }
     if (d.lk !== lk) { d.lk = lk; this._btn.missile.classList.toggle('lk', lk); }
-    this._count('missile', pl.missiles); if (pl.wpn && d.wpn !== pl.wpn) { d.wpn = pl.wpn; this._btn.weapon.lastChild.textContent = { ir: '9M', radar: '120', agm: '65', rkt: 'RKT', truck: 'TRK' }[pl.wpn]; } this._count('flare', pl.flares); this._count('fire', pl.ammo);
+    this._count('missile', pl.missiles); if (this.armed && pl.wpn && d.wpn !== pl.wpn) { d.wpn = pl.wpn; this._btn.weapon.lastChild.textContent = { ir: '9M', radar: '120', agm: '65', rkt: 'RKT', truck: 'TRK' }[pl.wpn]; } this._count('flare', pl.flares); if (this.armed) this._count('fire', pl.ammo); else if (this.smoke && d.smk !== pl.smoke) { d.smk = pl.smoke; this._btn.fire.classList.toggle('lk', !!pl.smoke); this._btn.fire.classList.remove('off'); }
     const fl = Math.round((pl.flaps || 0) * 100);
     if (d.flaps !== fl) { d.flaps = fl; this._btn.flaps.lastChild.textContent = fl + '%'; }
     const gd = pl.gear > 0.5;

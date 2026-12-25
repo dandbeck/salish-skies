@@ -3,9 +3,12 @@
 import * as THREE from 'three';
 
 /** Distance from aircraft origin down to the bottom of the (extended) wheels, metres. */
-export const GEAR_HEIGHT = { jet: 2.1, bandit: 2.35, cessna: 1.3, bear: 4.6 };
+export const GEAR_HEIGHT = { tutor: 1.25, zoom: 1.9, raven: 2.0, jet: 2.1, bandit: 2.35, cessna: 1.3, bear: 4.6 };
 /** Useful body-frame attachment points (metres; nose = -Z). Lateral ones are for the right side. */
 export const MOUNTS = {
+  tutor: { tip: [5.5, -0.2, -0.2], engines: [[0, 0.07, 4.8]], gun: [0, 0, -4], lerx: [0.8, 0, -0.5], cockpit: [-0.27, 0.72, -1.55] },
+  zoom: { tip: [3.45, -0.25, 1.9], engines: [[0, 0.02, 7.5]], gun: [-0.5, -0.1, -4], lerx: [0.7, 0.1, -0.2], cockpit: [0, 0.94, -3.55] },
+  raven: { tip: [5.6, -0.42, 4.6], engines: [[0.95, -0.12, 7.2], [-0.95, -0.12, 7.2]], gun: [0, 0, -6], lerx: [1.6, -0.4, -2.0], cockpit: [0, 1.28, -6.3] },
   jet: { tip: [6.0, 0, 3.4], engines: [[0.53, -0.06, 7.6], [-0.53, -0.06, 7.6]], gun: [0, 0.3, -7.4], lerx: [1.3, 0.35, -1.6], cockpit: [0, 0.98, -4.35] },
   bandit: { tip: [7.3, 0, 5.0], engines: [[1.2, -0.22, 8.4], [-1.2, -0.22, 8.4]], gun: [1.1, 0.3, -4.0], lerx: [1.6, 0.4, -2.2], cockpit: [0, 1.15, -5.6] },
   cessna: { tip: [5.5, 1.1, 0.4], engines: [], gun: [0, 0, -3], lerx: [1, 1, 0], cockpit: [-0.27, 0.66, -0.1] },
@@ -957,4 +960,4 @@ export function createMissile(opts) {
 }
 
 /** Modelling kit shared with cockpit.js (same author). */
-export const kit = { Builder, Rig, Atlas, spline, sect, range, clamp, lerp, smooth, damp, num, makeParts, paintMaterial, glassMaterial, skinned, noiseCanvas, mkCanvas, leaf, srgb, wingPt, emScale };
+export const kit = { Builder, Rig, Atlas, spline, sect, range, clamp, lerp, smooth, damp, num, makeParts, paintMaterial, glassMaterial, skinned, noiseCanvas, mkCanvas, leaf, srgb, wingPt, emScale, sub, lines, streak, prng, rc, decalTexture, decalMaterial, addPilot, addMissile, makePlume, makeLights, shared, assemble, fighterAnim, newState, Q };

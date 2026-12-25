@@ -3,7 +3,8 @@
 // airframe (shared geometry) is reused so wings, tails and stores are visible when looking around.
 import { WEAPONS } from './sim-weapons.js';
 import * as THREE from 'three';
-import { kit, createJet, createCessna } from './aircraft.js';
+import { MOUNTS, kit, createJet, createCessna } from './aircraft.js';
+import { createTutor, createZoom, createRaven } from './aircraft-more.js';
 
 const { Builder, Rig, spline, range, clamp, lerp, smooth, damp, num, makeParts, paintMaterial, skinned, mkCanvas, srgb, emScale } = kit;
 const { min, max, abs, sin, cos, PI, sqrt, hypot, atan2 } = Math, TAU = PI * 2;
@@ -173,7 +174,14 @@ function drawJet(L, p, sim, env, st) {
   const kt = num(p.speed) * KT, ft = p.pos ? p.pos.y * FT : 0, hd = ((num(p.heading) * 180) / PI + 360) % 360, ab = num(p.ab), thr = num(p.throttle), rpm = num(p.rpm, 0.7);
   const frame = (g, a, b2) => { g.fillStyle = '#020604'; g.fillRect(0, 0, 256, 256); a.forEach((s, i) => s && txt(g, s, 26 + i * 51, 10, 10.5, DIM)); b2.forEach((s, i) => s && txt(g, s, 26 + i * 51, 247, 10.5, DIM)); };
   const m0 = sim && sim.mission, safe = p.onGround || (m0 && !['engage', 'turnback', 'rtb', 'identify'].includes(m0.phase));
-  L.cell(0, 0, 0.5, 0.5, 256, 256, (g) => { // left DDI: stores management page
+  const P = p.P || {}, page = P.ammo === 0;
+  if (page) L.cell(0, 0, 0.5, 0.5, 256, 256, (g) => {     // nothing to shoot with: engine and flight data instead
+    ddi(g, ['ENG', '', P.space ? 'RKT' : '', '', ''], ['MENU', '', 'BIT', '', 'DATA'], ['', '', '', '', ''], ['', '', '', '', '']); const bar = (y, n, k, t, c = G) => { txt(g, n, 30, y, 17, DIM, 'left'); txt(g, t, 226, y, 18, HI, 'right'); g.strokeStyle = DIM; g.lineWidth = 1.6; g.strokeRect(30, y + 11, 196, 8); g.fillStyle = c; g.fillRect(31.5, y + 12.5, 193 * clamp(k), 5); };
+    bar(40, 'JET', p.pos && p.pos.y > 30000 ? 0 : 0.25 + 0.75 * thr, p.pos && p.pos.y > 30000 ? 'NO AIR' : `${Math.round(thr * 100)}%`); if (!P.space) { bar(84, 'RPM', rpm, `${Math.round(62 + rpm * 38)}%`); txt(g, p.smoke ? 'SMOKE ON' : 'SMOKE OFF', 128, 150, 26, p.smoke ? HI : DIM); return; }
+    bar(82, 'ROCKET', num(p.burn), num(p.burn) > 0.05 ? 'LIT' : 'OFF', HI); bar(124, 'FUEL', num(p.fuel), `${Math.round(num(p.fuel) * 100)}%`, num(p.fuel) < 0.15 ? RD : G); bar(166, 'HEAT', num(p.heat), `${Math.round(num(p.heat) * 100)}%`, num(p.heat) > 0.6 ? RD : G);
+    const o = p.orb || {}, K = (m) => m === Infinity ? 'ESC' : m < 0 ? 'EARTH' : Math.round(m / 1000); if (num(o.circ)) { txt(g, `HI ${K(o.ap)}`, 30, 212, 18, HI, 'left'); txt(g, `LO ${K(o.pe)}`, 226, 212, 18, HI, 'right'); }
+  });
+  else L.cell(0, 0, 0.5, 0.5, 256, 256, (g) => { // left DDI: stores management page
     const wd = WEAPONS[p.wpn] || WEAPONS.ir; ddi(g, [wd.hud, '', 'GUN', '', 'JETT'], ['MENU', '', 'BIT', '', 'DATA'], ['WPN', '', '', '', ''], ['STEP', '', '', '', '']); const n = num(p.missiles); g.strokeStyle = G; g.lineWidth = 2.4;
     line(g, 24, 116, 24, 108, 96, 92, 104, 62, 116, 50, 140, 50, 152, 62, 160, 92, 232, 108, 232, 116); line(g, 22, 28, 48, 28, 48, 46, 22, 46, 22, 28); // boxed selection
     [[24, 0], [232, 1], [54, 2], [202, 3], [82, 4], [174, 5], [112, 6], [144, 7]].forEach(([x, i]) => { const y = i < 2 ? 118 : 126 - abs(128 - x) * 0.12, has = n > i; g.strokeStyle = G; g.lineWidth = 2.2; if (has) { line(g, x, y, x, y + 26); line(g, x - 5, y + 26, x, y + 20, x + 5, y + 26); line(g, x - 4, y + 7, x, y, x + 4, y + 7); } else { g.strokeStyle = DIM; line(g, x - 4, y + 6, x + 4, y + 14); line(g, x + 4, y + 6, x - 4, y + 14); } });
@@ -303,6 +311,7 @@ ${lo ? '' : `if ( gFine > .01 ) { vec3 s = mix( vec3( 760. ), vec3( 90., 900., 9
 #endif
 { float d = smoothstep( -.85, -.05, vQ.y ); reflectedLight.indirectDiffuse *= mix( .22, 1., d ); reflectedLight.indirectSpecular *= mix( .15, 1., d ); reflectedLight.directDiffuse *= mix( .35, 1., d ); reflectedLight.directSpecular *= mix( .25, 1., d ); }`);
 }
+const OWN = { tutor: createTutor, zoom: createZoom, raven: createRaven };
 /** createCockpit(kind, {quality}) -> {object, update(dt, plane, {canopy, sim, env}), setLook(yaw, pitch), eye, dispose()} */
 export function createCockpit(kind, { quality = 'high' } = {}) {
   const jet = kind !== 'cessna', lo = quality === 'low', eye0 = jet ? JEYE : CEYE, object = new THREE.Group(), pit = new THREE.Group(), sz = lo ? 768 : quality === 'med' ? 1024 : 1536, ART = lo ? 1024 : 2048; pit.position.set(...eye0); object.add(pit); object.name = 'cockpit';
@@ -310,7 +319,9 @@ export function createCockpit(kind, { quality = 'high' } = {}) {
   const flood = { value: 0 }, obc = mat.onBeforeCompile; mat.onBeforeCompile = (sh) => { obc(sh); surface(sh, lo, jet); sh.uniforms.uFlood = flood; sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uFlood;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * uFlood;'); }; mat.customProgramCacheKey = () => 'pit3' + (lo ? 'l' : '') + (jet ? 'j' : '');
   const main = skinned(B.geo, mat, rig, 4, 'pit'), disp = new THREE.Mesh(B.dgeo, dm); main.frustumCulled = disp.frustumCulled = false; pit.add(main, disp); let gm = null;
   if (B.ggeo) { gm = new THREE.ShaderMaterial({ uniforms: { uScr: { value: scratches() }, uSunV: { value: new THREE.Vector3() }, uUpV: { value: new THREE.Vector3(0, 1, 0) }, uSun: { value: new THREE.Color() }, uAmb: { value: new THREE.Color() }, uEm: { value: 1 } }, vertexShader: GLASS_VS, fragmentShader: GLASS_FS, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }); const m = skinned(B.ggeo, gm, rig, 4, 'glass'); m.frustumCulled = false; m.renderOrder = 9; pit.add(m); }
-  const ext = jet ? createJet({ quality }) : createCessna({ quality }); ext.pit = 0; object.add(ext.object); const untrim = trimExterior(ext, jet ? [-0.44, 0.44, -0.6, 1.3, eye0[2] - 0.86, eye0[2] + 1.9] : [-0.6, 0.6, -0.62, 0.93, -0.86, 1.6]); for (const t of ext.transparents) if (t.name === 'glass' || t.name === 'lights') { t.visible = false; t.layers.disableAll(); }
+  const own = OWN[kind], ext = own ? own({ quality }) : jet ? createJet({ quality }) : createCessna({ quality }); ext.pit = 0; object.add(ext.object);
+  const me = own ? MOUNTS[kind].cockpit : eye0, wd = kind === 'tutor' ? 0.85 : 0.44; if (own) ext.object.position.set(eye0[0] - me[0], eye0[1] - me[1], eye0[2] - me[2]);   // same seat, another aircraft around it
+  const untrim = trimExterior(ext, jet ? [me[0] - wd, me[0] + wd, me[1] - 1.58, me[1] + 0.6, me[2] - (own ? 1.25 : 0.86), me[2] + 1.9] : [-0.6, 0.6, -0.62, 0.93, -0.86, 1.6]); for (const t of ext.transparents) if (t.name === 'glass' || t.name === 'lights') { t.visible = false; t.layers.disableAll(); }
   const eye = new THREE.Vector3(...eye0), st = { t: 0, rng: 40, can: 1, ail: 0, ele: 0, rud: 0, thr: 0, gear: 1, tr: 0, yr: 0, vs: 0, g: 1, hd: null, yaw: 0, pitch: 0, flaps: 0 }, V = new THREE.Vector3();
   const W3 = (nm, wx, wz, dz = 0) => { const a = hypot(wx, wz), P = rig.parts[rig.idx[nm]]; if (a > 1e-5) { P.axis[0] = wx / a; P.axis[1] = 0; P.axis[2] = wz / a; } rig.set(nm, a, 1, 1, 1, 0, 0, dz); };
   const sunV = (tgt, env) => {  tgt.copy(env.sunDir); }; let lastCam = null;

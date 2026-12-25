@@ -2,6 +2,7 @@
 
 import { WEAPONS, ORDER } from './sim-weapons.js';
 import { HornetHud } from './hud-hornet.js';
+import { SpaceHud, advice } from './hud-space.js';
 
 const KT = 1.94384, FT = 3.28084, NM = 1852, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const BULLET = 1050;
@@ -151,7 +152,8 @@ export class Hud {
     const p = sim.player, ga = p.kind === 'cessna', touch = !!(input && input.isTouch), ck = view === 'cockpit';
     this._layout(touch, ck);
     const L = this.L, col = ga ? WHITE : GREEN;
-    const alive = p.alive !== false;
+    const alive = p.alive !== false, soft = ga || !!p.P && !p.P.ammo, sp = alive && p.P && p.P.space ? (this._space ||= new SpaceHud(this)) : null, deep = sp && (p.far || p.pos.y > 60000);
+    this._tip = sp ? advice(sim, p, { auto: touch ? 'AUTO' : input && input.weaponKeys ? input.weaponKeys[1] : 'Z' }) : '';
 
     // Nose direction in world space from the quaternion
     const q = p.quat, fx = -2 * (q.x * q.z + q.w * q.y), fy = -2 * (q.y * q.z - q.w * q.x), fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
@@ -167,23 +169,25 @@ export class Hud {
     if (this._ouch > 0) this._damageFlash(dt);
     if (ck && !ga && alive) {                            // inside the Hornet only what the pilot would see: HUD, helmet, displays
       (this._hornet ||= new HornetHud(this)).draw(sim, p, combiner, dt, touch);
-      this._radar(sim, p, landmarks, ga, col, touch, dt); if (!touch) this._status(sim, p, ga, touch, col, input);   // same radar and stores as the outside views
+      if (deep) sp.map(p); else this._radar(sim, p, landmarks, ga, col, touch, dt); if (!touch) this._status(sim, p, soft, touch, col, input);   // same radar and stores as the outside views
+      if (sp) { sp.marks(p); sp.panel(sim, p, touch); } this._warp(sim);
+      if (sim.coop) this._wingman(p, sim.coop.wing);
       this._comms(sim, dt); this._hitMarks(dt, nose ? nx : L.cx, nose ? ny : L.cy);
       const ms = input && input.mouseStick; if (ms && ms.active) this._stick(ms);
       return;
     }
     if (sim.kids) { this._kids(sim, p, dt, touch); return; }
-    this._landmarks(landmarks, p, sim, dt, ga);
+    if (!deep) this._landmarks(landmarks, p, sim, dt, ga);
     if (alive && glass) {
-      if (!ga) { this._ladder(p, col); this._fpm(p, col); }
+      if (!ga) { this._ladder(p, col); if (!sp || p.grip > 0.4) this._fpm(p, col); }
       if (!ck || touch) this._readouts(p, col, ga, touch, input);   // the Cessna has no head-up display, only its gauges
     }
     if (alive && (!ck || touch)) this._heading(p, sim, col, ck, glass);
     this._waypoint(sim, p);
-    if (!ga && alive) { this._contacts(sim, p, nose && glass, nx, ny); this._threat(sim, p); }
+    if (!soft && !deep && alive) { this._contacts(sim, p, nose && glass, nx, ny); this._threat(sim, p); }
     else this._traffic(sim, p);
-    this._radar(sim, p, landmarks, ga, col, touch, dt);
-    this._status(sim, p, ga, touch, col, input);
+    if (deep) sp.map(p); else this._radar(sim, p, landmarks, ga, col, touch, dt);
+    this._status(sim, p, soft, touch, col, input); if (sp) { sp.marks(p); sp.panel(sim, p, touch); } this._warp(sim);
     if (alive) this._cues(sim, p, ga);
     this._comms(sim, dt);
     this._hitMarks(dt, nose ? nx : L.cx, nose ? ny : L.cy);
@@ -201,6 +205,12 @@ export class Hud {
     c.globalAlpha = a; c.fillStyle = this._vig; c.fillRect(0, 0, this.w, this.h);
     const r = L.hy * 0.95, th = this._ouchA - Math.PI / 2;
     c.beginPath(); c.arc(this.w / 2, L.cy, r, th - 0.35, th + 0.35); this._ink(RED, 4); c.globalAlpha = 1;
+  }
+
+  /** Speeded-up time, beside the heading tape. */
+  _warp(sim) {
+    if (!(sim.warp > 1)) return; const L = this.L, s = 'TIME ×' + sim.warp, f = L.f3 * 1.05, y = L.port ? this.safe.t + 150 : L.tapeY - 4, x = L.port ? this.w / 2 : this.w / 2 - L.tapeW - f * 3.4;
+    this._plate(x - f * 2.9, y - f * 0.85, f * 5.8, f * 1.7, 6); this._text(s, x, y + 1, f, this._time % 1 < 0.75 ? AMBER : WHITE, 'center', true);
   }
 
   // ---- flight symbology ------------------------------------------------------------------------
@@ -256,10 +266,11 @@ export class Hud {
     const c = this.ctx, L = this.L, y = L.cy, xl = L.cx - L.hx, xr = L.cx + L.hx, bh = L.f3 * 0.75, bw = L.f3 * 3.5, lh = L.f1 * 1.45;
     const kt = fin(p.speed) * (this.metric ? 3.6 : KT), ft = fin(p.pos.y) * (this.metric ? 1 : FT), vs = fin(p.vel.y) * (this.metric ? 1 : 60 * FT);
     this._box(xl, y, bw, bh, col, 1); this._box(xr, y, bw, bh, col, -1);
-    this._text(String(Math.max(0, Math.round(kt))), xl - 7, y + 1, L.f3, col, 'right');
-    this._text(String(Math.round(ft / 10) * 10), xr + bw - 6, y + 1, L.f3, col, 'right');
-    this._text(ga ? (this.metric ? 'KM/H' : 'KIAS') : this.metric ? 'KM/H' : 'KT', xl - 1, y - bh - L.f1 * 0.85, L.f1 * 0.9, col, 'right');
-    this._text(this.metric ? 'ALT M' : 'ALT FT', xr + 1, y - bh - L.f1 * 0.85, L.f1 * 0.9, col, 'left');
+    const hi = fin(p.pos.y) > 30000, qk = fin(p.speed) > 1600;             // too many digits for feet and knots up there
+    this._text(qk ? (p.speed / 1000).toFixed(2) : String(Math.max(0, Math.round(kt))), xl - 7, y + 1, L.f3, col, 'right');
+    this._text(hi ? (p.pos.y / 1000).toFixed(1) : String(Math.round(ft / 10) * 10), xr + bw - 6, y + 1, L.f3, col, 'right');
+    this._text(qk ? 'KM/S' : ga ? (this.metric ? 'KM/H' : 'KIAS') : this.metric ? 'KM/H' : 'KT', xl - 1, y - bh - L.f1 * 0.85, L.f1 * 0.9, col, 'right');
+    this._text(hi ? 'ALT KM' : this.metric ? 'ALT M' : 'ALT FT', xr + 1, y - bh - L.f1 * 0.85, L.f1 * 0.9, col, 'left');
     let yy = y + bh + lh * 0.85;
     const thr = Math.round(fin(p.throttle) * 100);
     if (ga) {
@@ -271,7 +282,7 @@ export class Hud {
       this._ink(col, 1.2); c.beginPath(); const rt = clamp(roll, -1.2, 1.2) - Math.PI / 2; this._tri(L.cx + Math.cos(rt) * (R - 8), L.cy + Math.sin(rt) * (R - 8), rt, 6); c.fillStyle = col; c.fill(); c.globalAlpha = 1;
     } else {
       const g = fin(p.g, 1);
-      this._text('M ' + fin(p.mach).toFixed(2), xl, yy, L.f1, col, 'right');
+      this._text(fin(p.pos.y) > 90000 ? 'NO AIR' : 'M ' + fin(p.mach).toFixed(2), xl, yy, L.f1, col, 'right');
       this._text('G ' + g.toFixed(1), xl, yy + lh, L.f1, Math.abs(g) > 7.5 ? AMBER : col, 'right');
       this._text('α ' + (fin(p.aoa) * R2D).toFixed(0) + '°', xl, yy + 2 * lh, L.f1, p.stall > 0.4 ? AMBER : col, 'right');
       if (!touch) this._text(p.ab > 0.05 ? 'AB ' + Math.round(clamp((fin(p.throttle) - 0.9) * 10, 0, 1) * 4 + 1).toFixed(0) : 'THR ' + thr, xl, yy + 3 * lh, L.f1, p.ab > 0.05 ? AMBER : col, 'right');
@@ -279,7 +290,7 @@ export class Hud {
     }
     // vertical speed
     const vt = this.metric ? vs.toFixed(0) : String(Math.round(vs / 50) * 50);
-    this._text('VS ' + (vs > 0 ? '+' : '') + (vt === '-0' ? '0' : vt), xr, yy, L.f1, col, 'left');
+    this._text(hi ? 'UP ' + Math.round(p.vel.y) + ' M/S' : 'VS ' + (vs > 0 ? '+' : '') + (vt === '-0' ? '0' : vt), xr, yy, L.f1, col, 'left');
     if (ga) {
       const H = L.hy * 0.55, x = xr + bw + 9, k = clamp(vs / (this.metric ? 10 : 2000), -1, 1) * H; c.beginPath(); c.moveTo(x, y - H); c.lineTo(x, y + H);
       for (let i = -2; i <= 2; i++) { c.moveTo(x, y + i * H / 2); c.lineTo(x + 5, y + i * H / 2); } this._ink(col, 1);
@@ -312,7 +323,7 @@ export class Hud {
       c.beginPath(); this._tri(X, y + 13, Math.abs(b) > span ? (b > 0 ? 0 : Math.PI) : -Math.PI / 2, 6); c.fillStyle = colr; c.fill(); this._ink(colr, 0.8);
     };
     const wp = sim.mission && sim.mission.waypoint; if (wp && wp.pos) mark(wp.pos, YELLOW);
-    if (sim.target && sim.target.alive !== false && p.kind !== 'cessna') mark(sim.target.pos, sim.target.hostile === false ? YELLOW : RED);
+    if (sim.target && sim.target.alive !== false && !(p.kind === 'cessna' || p.pos.y > 60000)) mark(sim.target.pos, sim.target.hostile === false ? YELLOW : RED);
   }
 
   // ---- targets ---------------------------------------------------------------------------------
@@ -348,6 +359,7 @@ export class Hud {
       const d = Math.hypot(o.pos.x - p.pos.x, o.pos.y - p.pos.y, o.pos.z - p.pos.z), foe = o.team !== p.team && !o.civil;
       const col = !foe || o.civil ? BLUE : o.hostile === false ? YELLOW : RED;
       const front = this._pt(o.pos.x, o.pos.y, o.pos.z), x = this.sx, y = this.sy, vis = front && this._on(14);
+      if (o.wing) { this._wingman(p, o); continue; }
       if (o === sim.target) { this._target(sim, p, o, d, vis, x, y, col, nose, nx, ny); continue; }
       if (!vis) { if (foe && d < 6000 && o.hostile !== false) { c.globalAlpha = 0.55; this._edgeArrow(col, '', 1.06); c.globalAlpha = 1; } continue; }
       if (d > (foe ? 26000 : 9000)) continue;             // beyond that the waypoint cue stands for the group
@@ -362,6 +374,14 @@ export class Hud {
       const r = 9 * L.u; c.beginPath(); c.moveTo(nx - r, ny); c.lineTo(nx - r * 0.35, ny); c.moveTo(nx + r * 0.35, ny); c.lineTo(nx + r, ny); c.moveTo(nx, ny - r); c.lineTo(nx, ny - r * 0.35); c.moveTo(nx, ny + r * 0.35); c.lineTo(nx, ny + r);
       this._ink(GREEN, 1.5);
     }
+  }
+
+  /** Co-op: the other player is always marked, on screen or off, at any distance. */
+  _wingman(p, o) {
+    if (!o || o.alive === false) return; const d = p.pos.distanceTo(o.pos), vis = this._pt(o.pos.x, o.pos.y, o.pos.z) && this._on(14), x = this.sx, y = this.sy;
+    const c = this.ctx, L = this.L, nm = o.name.toUpperCase(); if (!vis) { this._edgeArrow(BLUE, nm + ' ' + this._range(d), 1.12); return; }
+    const s = clamp(11 / d * this.focal, 9 * L.u, 60); c.beginPath(); c.moveTo(x - s * 0.5, y - s * 0.75); c.lineTo(x, y - s - 4); c.lineTo(x + s * 0.5, y - s * 0.75); this._ink(BLUE, 1.7);
+    this._text(nm, x, y - s - 8 - L.f1 * 1.75, L.f1, BLUE, 'center', true); this._text(this._range(d), x, y - s - 7 - L.f1 * 0.65, L.f1 * 0.95, BLUE, 'center');
   }
 
   _target(sim, p, o, d, vis, x, y, col, nose, nx, ny) {
@@ -507,12 +527,12 @@ export class Hud {
       const x = this.w - S.r - 24; let y = this.h - S.b - 28; const lh = L.f2 * 1.55, bw = 96 * L.u;
       if (!ga) {
         const row = (n, v, cl) => { this._text(n, x - 62 * L.u, y, L.f1, cl, 'right'); this._text(v, x, y, L.f3, cl, 'right'); y -= lh; };
-        const sm = L.f1 * 1.55, W = 218 * L.u, H = lh * 2 + (p.stores ? sm * ORDER.length + L.f1 * 4 : lh) + L.f1 * 3.4;
+        const sm = L.f1 * 1.55, W = 218 * L.u, H = lh * 2 + (p.stores ? sm * (sim.coop ? 3 : ORDER.length) + L.f1 * 4 : lh) + L.f1 * 3.4;
         if (L.cockpit) this._plate(x - W + 12, y - H + lh * 0.8, W, H, 7);
         row('FLARES', String(fin(p.flares)), p.flares > 0 ? col : AMBER); row('GUN', String(Math.round(fin(p.ammo))), p.ammo > 60 ? col : AMBER);
         if (p.stores) {                                  // every weapon carried, the selected one boxed, and which buttons work them
           y -= L.f1 * 0.2; for (let i = ORDER.length - 1; i >= 0; i--) {
-            const k = ORDER[i], on = k === p.wpn, n = fin(p.stores[k]), cl = !n ? AMBER : on ? (sim.lock >= 1 ? RED : col) : WHITE;
+            const k = ORDER[i]; if (sim.coop && (k === 'agm' || k === 'truck')) continue; const on = k === p.wpn, n = fin(p.stores[k]), cl = !n ? AMBER : on ? (sim.lock >= 1 ? RED : col) : WHITE;
             if (on) { c.beginPath(); c.rect(x - W + 24, y - sm / 2, W - 18, sm); c.fillStyle = 'rgba(61,255,120,.16)'; c.fill(); this._ink(cl, 1.2); }
             c.globalAlpha = on ? 1 : 0.72; this._text(WEAPONS[k].name.toUpperCase(), x - 38 * L.u, y, L.f1, cl, 'right'); this._text(String(n), x, y, on ? L.f2 * 1.1 : L.f1, cl, 'right'); c.globalAlpha = 1; y -= sm;
           }
@@ -524,12 +544,12 @@ export class Hud {
         if (hp > 0) { c.beginPath(); c.moveTo(x - bw, y + 2); c.lineTo(x - bw + bw * hp, y + 2); c.lineWidth = 3; c.strokeStyle = hc; c.stroke(); }
         this._text(hp > 0.995 ? 'HULL' : 'HULL ' + Math.ceil(hp * 100) + '%', x, y - L.f1, L.f1, hc, 'right');
       }
-      if (sim.mode === 'dogfight') { this._text(String(fin(sim.score)), x, S.t + 30, L.f3 * 1.15, col, 'right'); this._text('WAVE ' + fin(sim.wave), x, S.t + 30 + L.f3 * 1.2, L.f1, col, 'right'); }
+      if (sim.mode === 'dogfight' || sim.coop && sim.coop.foes) { this._text(String(fin(sim.score)), x, S.t + 30, L.f3 * 1.15, col, 'right'); this._text('WAVE ' + fin(sim.wave), x, S.t + 30 + L.f3 * 1.2, L.f1, col, 'right'); }
       return;
     }
     const x = L.rx + L.rr + 10; let y = S.t + 22;       // touch: beside the radar (portrait: below it)
     let X = x; if (L.port) { X = L.rx - L.rr; y = L.ry + L.rr + 28; }
-    if (sim.mode === 'dogfight') { this._text('WAVE ' + fin(sim.wave), X, y, L.f1, col); y += L.f1 * 1.5; this._text(String(fin(sim.score)), X, y, L.f3, col); y += L.f3 * 1.3; }
+    if (sim.mode === 'dogfight' || sim.coop && sim.coop.foes) { this._text('WAVE ' + fin(sim.wave), X, y, L.f1, col); y += L.f1 * 1.5; this._text(String(fin(sim.score)), X, y, L.f3, col); y += L.f3 * 1.3; }
     if (hp < 0.995) this._text('HULL ' + Math.ceil(hp * 100) + '%', X, y, L.f1, hc);
   }
 
@@ -554,14 +574,14 @@ export class Hud {
   _comms(sim, dt) {
     const c = this.ctx, L = this.L, S = this.safe, touch = L.touch, pit = L.cockpit && !L.port, aside = pit && touch, cx = this.w * (aside ? 0.27 : 0.5), px = Math.max(13, 15 * L.u), lh = px * 1.35;
     const m = this._msg; let y = pit ? S.t + 24 : L.tapeY + 34 * Math.max(0.85, L.u);
-    if (touch && L.port) y = Math.max(y, L.ry + L.rr + 34);
+    if (touch && L.port) y = Math.max(y, L.ry + L.rr + 34, this._tip && this._space ? this._space.bottom + L.f2 + 8 : 0);
     // objective
-    const ob = sim.mission && !sim.mission.result ? sim.mission.objective || '' : '', O = this._obj;
-    if (O.text !== ob) { O.text = ob; O.t = 0; O.w = ob ? this._wrap(ob, touch ? (L.port ? this.w * 0.6 : this.w * (aside ? 0.24 : 0.36)) : 560, L.f2, O.lines) : 0; }
+    const ob = (sim.mission && !sim.mission.result && sim.mission.objective) || this._tip || '', O = this._obj;
+    if (O.text !== ob) { O.text = ob; O.t = 0; O.w = ob ? this._wrap(ob, touch ? (L.port ? this.w * 0.6 : this.w * (aside ? 0.24 : 0.36)) : this._tip ? Math.min(560, this.w - 2 * (214 * L.u + 50)) : 560, L.f2, O.lines) : 0; }
     O.t += dt;
     if (ob) {
       const k = clamp(O.t / 0.35, 0, 1), hot = O.t < 5; c.globalAlpha = k * (hot ? 1 : 0.82);
-      const mg = sim.mission.margin, far = mg >= 0 ? 'Bombers ' + this._range(mg) + ' from the city limit' : ''; let W = O.w; if (far) { this._setFont(L.f1, true); W = Math.max(W, c.measureText(far).width); }
+      const mg = sim.mission ? sim.mission.margin : undefined, far = mg >= 0 ? 'Bombers ' + this._range(mg) + ' from the city limit' : ''; let W = O.w; if (far) { this._setFont(L.f1, true); W = Math.max(W, c.measureText(far).width); }
       this._plate(cx - W / 2 - 11, y - L.f2, W + 22, (O.lines.length + (far ? 1 : 0)) * L.f2 * 1.3 + L.f2 * 0.7, 6);
       for (let i = 0; i < O.lines.length; i++) { this._text(O.lines[i], cx, y, L.f2, hot ? AMBER : WHITE, 'center', true); y += L.f2 * 1.3; }
       if (far) { this._text(far, cx, y, L.f1, mg < 6000 ? RED : WHITE, 'center', true); y += L.f2 * 1.3; }

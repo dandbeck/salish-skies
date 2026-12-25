@@ -18,7 +18,8 @@ pointer lock / fullscreen / audio only from user gestures and may be refused.
 
 ## js/sim.js
 `class Sim { constructor(world); on(type,cb); start(opts); update(dt, controls); planes; player; missiles; flares; bullets; mode; score; wave; target; lock; incoming; time }`
-start opts: `{mode:'free'|'dogfight', aircraft:'jet'|'cessna', spawn:{x,y,z,heading,speed,onGround}, difficulty:'easy'|'normal'|'ace'}`
+start opts: `{mode:'free'|'dogfight', aircraft:'jet'|'cessna'|'tutor'|'zoom'|'raven', spawn:{x,y,z,heading,speed,onGround}, difficulty:'easy'|'normal'|'ace'}`
+(co-op: `mode:'coop'`, `link:` a `Coop`, see the end of this file)
 Plane: `{id, kind:'jet'|'cessna'|'bandit', team:0|1, name, pos:Vector3, quat, vel, throttle, ab (0..1 smoothed), aoa, slip, g, speed (m/s), mach, agl, heading, pitch, roll, health 0..1, alive, onGround, gear 0..1, flaps 0..1, brake 0..1, stall 0..1, surf:{ail,ele,rud} -1..1, rpm 0..1, ammo, missiles, flares, firing}`
 missiles: `{pos, vel, quat, alive, owner, target, age, burning}`; flares `{pos, vel, alive, age}`; bullets: pooled struct-of-arrays `{n, x,y,z,vx,vy,vz,age,team}` Float32/64Arrays with dead ones compacted out.
 `target` Plane|null; `lock` 0..1 (1 = tone/solid lock); `incoming` missiles array tracking player.
@@ -60,7 +61,7 @@ Phases:
 5. `engage`: escorts turn hostile (`hostile:true`, red), weapons free, dogfight. Bombers circle first (3 laps of 2 min on easy, 1 on normal, 0 on ace; `PACE` in sim-mission.js), then press on. `mission.margin` = metres until they win. If the player attacks earlier, jump here.
 6. `turnback`: escorts down, so bombers turn west and leave (player may shoot them, no penalty). Then success.
 Failure: player down, or a bomber gets within ~9 km of downtown (x=-20700, z=-32080).
-7. `rtb`: success is already recorded; optional landing at YVR gives a bonus; waypoint is the runway.
+7. `rtb`: success is already recorded; after "Keep flying", stopping on the ground anywhere (`stats.landed`) ends the sortie; YVR (`stats.home`) gives a bonus; waypoint is the runway.
 Extra Plane fields: `hostile` bool. Extra events: `radio`({from,text}) lines (callsigns: player "Viper 1", controller "Sidecar", tower "Vancouver Tower"), `phase`(name), `missionEnd`(result).
 
 ## js/cockpit.js (aircraft/effects author)
@@ -76,3 +77,18 @@ draw() gets `view:'cockpit'|'chase'|...`. In cockpit view keep symbology compact
 waypoint steering cue with range, yellow for non-hostile contacts, result is shown by the host.
 ## Audio additions
 Canopy motor whine + clunk/seal (air gets muffled as canopy closes), engine spool-up, radio squelch clicks around `radio` events, optional speechSynthesis off by default.
+
+## Co-op (two players)
+- `js/coop.js`: `Coop`, the simulation side. No DOM, no network. `sim.coop` is set only while `mode === 'coop'`; every hook in sim.js is behind it or behind `plane.remote` / `plane.wing`.
+- `js/net.js`: the PeerJS link (`vendor/peerjs.min.js`, MIT, loaded only when hosting or joining). `js/coop-menu.js`: lobby, messages, pause buttons, hidden tabs.
+- Authority: each player owns their own aircraft; the host owns bandits, waves and kills. The shooter decides a hit: `hit` goes guest to host, `dmg` host to guest.
+- Messages are JSON with `t` (type) and `r` (round). About 20 `s` (state) a second: own aircraft, own missiles, and from the host the bandits and score; these may be lost. Events: `hello start ver full bye hit dmg kill fl bm wave clear`; `ping pong` align the clocks. `parse()` rebuilds each message from range-checked numbers and drops anything else. Raise `PROTO` when a message changes.
+- Pausing never stops the world in co-op: the aircraft circles on autopilot and cannot be hurt.
+- `node tools/test-coop.mjs` joins two simulations with delay and loss. `?broker=localhost:PORT` uses a local PeerJS server, and works only when the page itself is on localhost.
+
+## Space flight (js/sim-space.js, js/globe.js, js/hud-space.js)
+- `PARAMS[kind].space` turns it on. y is always straight up from the aircraft; gravity falls with height and sideways speed carries weight, so orbits come out right. Earth's rotation is ignored.
+- Past 1500 km from the map centre `player.far` is true and `player.M` (3x3: east, up, south as columns) is the true place; `pos.x/z` are only a tally. `sim.on('rebase', {x, z, psi})` tells the camera when they jump. `frameOf(p, M)` works anywhere.
+- Player state: `fuel burn heat grip auto wait orb{ap,pe,period,circ,...}`. `sim.setAuto('off'|'orbit'|'pro'|'retro'|'home')`. Never set `pos` without `vel` in orbit.
+- `controls.time = 1 | -1` asks for faster or slower time; `sim.warp` is what you got. `_warpMax()` decides, and refuses in co-op.
+- `Globe` loads `data/earth/` the first time the camera is above 5 km or 90 km out.

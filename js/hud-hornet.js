@@ -43,12 +43,12 @@ export class HornetHud {
     if (on && P.length) { let x0 = 1e9, x1 = -1e9; for (let i = 0; i < 8; i += 2) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); } if (x1 < 0 || x0 > h.w || ny < -13 * U || ny > h.h + 10 * U) on = false; }
     const off = Math.hypot(nx - h.w / 2, ny - h.h / 2) / deg, helmet = !on || off > 17;
 
-    const T = sim.target && sim.target.alive !== false ? sim.target : null, m = sim.mission, aa = !!T || sim.mode === 'dogfight' || (m && /identify|engage/.test(m.phase));
+    const T = sim.target && sim.target.alive !== false ? sim.target : null, m = sim.mission, aa = !!T || sim.mode === 'dogfight' || !!sim.coop || (m && /identify|engage/.test(m.phase));
     const tg = T ? this.solve(sim, p, T) : null;
     if (on) {
       c.save(); if (P.length) { c.beginPath(); this.line(...P); c.closePath(); c.clip(); }
       this.begin(); this.flight(sim, p, nx, ny, aa); this.ink(0.95);
-      this.begin(); this.weapons(sim, p, T, tg, nx, ny, aa); this.ink(1);
+      if (p.P && p.P.ammo) { this.begin(); this.weapons(sim, p, T, tg, nx, ny, aa); this.ink(1); }
       c.restore();
     }
     // Seen through the visor, so not clipped by the combiner
@@ -84,14 +84,14 @@ export class HornetHud {
     if (bug) { const b = clamp(wrap(Math.atan2(bug.x - p.pos.x, -(bug.z - p.pos.z)) - hdg) * R2D, -15, 15), X = nx + b * K; this.line(X - 0.16 * U, hy + 0.62 * U, X - 0.16 * U, hy + 1.2 * U); this.line(X + 0.16 * U, hy + 0.62 * U, X + 0.16 * U, hy + 1.2 * U); }
     // airspeed and altitude boxes
     const by = ny - 3.6 * U, kt = Math.max(0, Math.round(fin(p.speed) * KT)), ft = Math.round(fin(p.pos.y) * FT / 10) * 10, xl = nx - 7.3 * U, xr = nx + 6.3 * U;
-    this.line(xl, by - U, xl, by + U, xl - 3.9 * U, by + U, xl - 3.9 * U, by - U, xl, by - U); this.text(kt, xl - 0.35 * U, by, 1.3 * U, 1);
+    this.line(xl, by - U, xl, by + U, xl - 3.9 * U, by + U, xl - 3.9 * U, by - U, xl, by - U); if (p.speed > 1600) this.text('KM/S', xl, by - 1.7 * U, 0.7 * U, 1); this.text(p.speed > 1600 ? (p.speed / 1000).toFixed(2) : kt, xl - 0.35 * U, by, 1.3 * U, 1);
     this.line(xr, by - U, xr, by + U, xr + 5 * U, by + U, xr + 5 * U, by - U, xr, by - U);
-    const th = Math.floor(Math.abs(ft) / 1000), rest = String(Math.abs(ft) % 1000), e = xr + 4.7 * U; this.text(th ? rest.padStart(3, '0') : rest, e, by + 0.12 * U, 1.05 * U, 1); if (th) this.text(th, e - 2.75 * U, by, 1.3 * U, 1);
+    if (p.pos.y > 30000) this.text((p.pos.y / 1000).toFixed(p.pos.y > 1e5 ? 0 : 1) + ' KM', xr + 4.75 * U, by, 0.84 * U, 1); const th = p.pos.y > 30000 ? -1 : Math.floor(Math.abs(ft) / 1000), rest = String(Math.abs(ft) % 1000), e = xr + 4.7 * U; if (th >= 0) this.text(th ? rest.padStart(3, '0') : rest, e, by + 0.12 * U, 1.05 * U, 1); if (th > 0) this.text(th, e - 2.75 * U, by, 1.3 * U, 1);
     const agl = fin(p.agl, 9e9) * FT; if (agl < 5000 && !p.onGround) this.text(Math.round(agl / 10) * 10 + ' R', e, by + 2.05 * U, 0.95 * U, 1);
-    const vs = Math.round(fin(p.vel.y) * 60 * FT / 50) * 50; if (!aa || p.gear > 0.5) this.text(vs || 0, e, by - 1.6 * U, 0.95 * U, 1);
+    const vs = Math.round(fin(p.vel.y) * 60 * FT / 50) * 50; if ((!aa || p.gear > 0.5) && p.pos.y < 30000) this.text(vs || 0, e, by - 1.6 * U, 0.95 * U, 1);
     // alpha, Mach, g, peak g
     const lx = xl - 3.9 * U, y0 = by + 3.1 * U, S = 0.84 * U, lh = 1.5 * U, vX = xl + 0.1 * U, row = (i, n, v) => { this.text(n, lx, y0 + i * lh, S); this.text(v, vX, y0 + i * lh, S, 1); };
-    if (!(p.stall > 0.4 && !p.onGround) || this.blink) row(0, 'a', (spd > 25 ? fin(p.aoa) * R2D : 0).toFixed(1)); row(1, 'M', fin(p.mach).toFixed(2)); row(2, 'G', fin(p.g, 1).toFixed(1)); if (this.peak > 4) this.text(this.peak.toFixed(1), vX, y0 + 3 * lh, S, 1);
+    if (!(p.stall > 0.4 && !p.onGround) || this.blink) row(0, 'a', (spd > 25 ? fin(p.aoa) * R2D : 0).toFixed(1)); if (p.pos.y < 90000) row(1, 'M', fin(p.mach).toFixed(2)); row(2, 'G', fin(p.g, 1).toFixed(1)); if (this.peak > 4) this.text(this.peak.toFixed(1), vX, y0 + 3 * lh, S, 1);
     // approach: angle-of-attack bracket beside the velocity vector (8.1 deg on speed)
     if (p.gear > 0.5 && !p.onGround && vv) { const e = clamp((fin(p.aoa) * R2D - 8.1) * 0.7, -3, 3) * U, x = vx - 1.7 * U, y = vy + e; this.line(x + 0.4 * U, y - 0.95 * U, x, y - 0.95 * U, x, y + 0.95 * U, x + 0.4 * U, y + 0.95 * U); this.line(x, y, x + 0.4 * U, y); }
     // bank scale

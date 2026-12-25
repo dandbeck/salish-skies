@@ -7,19 +7,23 @@ No build step: static files, WebGL 2, three.js (vendored).
 
 ## Play
 - **NORAD scramble**: cockpit view at YVR as the canopy closes. Light the afterburners, take off, identify and stop the intruders.
-- **Dogfight**: waves of Su-35s. **Free flight**: CF-18 or an unarmed Cessna 172.
+- **Fly together**: two players, two CF-18s, over the Lower Mainland. One hosts and gets a five-character code and a link; the other opens the link or types the code. Waves of bandits for two, or no enemies at all. The browsers talk directly (WebRTC); the public PeerJS broker only introduces them. Only flight data is sent.
+- **Dogfight**: waves of Su-35s. **Free flight**: CF-18, Cessna 172, CT-114 Tutor (Snowbirds, with display smoke), CF-104X (rocket Starfighter, tops out near 130 km) or Raven (spaceplane that reaches orbit; Z cycles its autopilot).
+
+**Time speed-up**: `.` faster, `,` slower (gamepad: right stick press; phone: the ×1 button). ×2, ×4, ×10, and up to ×100 in space. The stick goes gentle, and it drops back to normal near terrain, enemies or missiles.
+**Edge of the map**: there is none. Detailed scenery ends about 80 km out, coarser terrain about 240 km out, then satellite pictures cover the rest of the globe. The Earth's own rotation is left out.
 
 Keyboard, mouse, gamepad and touch controls are listed under *Controls* in the menu.
 URL options: `?q=low|med|high`, `?noadapt=1` (fixed render resolution).
 
 ## Code
 `js/engine.js` render pipeline, `js/shaders.js` sky, clouds, water reflections, tone mapping, `js/world.js` streamed terrain, trees and buildings,
-`js/sim*.js` flight model, AI and mission (no rendering; `node tools/test-sim.mjs`), `js/aircraft.js`, `js/cockpit.js`, `js/fx.js`,
-`js/hud-hornet.js` F/A-18 HUD and helmet symbology, `js/hud.js` other overlays, `js/input.js`, `js/audio.js`.
+`js/sim*.js` flight model, AI and mission (no rendering; `node tools/test-sim.mjs`), `js/sim-space.js` orbits, rocket and autopilot (`node tools/test-space.mjs`), `js/globe.js` Earth from space and stars, `js/aircraft.js`, `js/aircraft-more.js`, `js/cockpit.js`, `js/fx.js`,
+`js/hud-hornet.js` F/A-18 HUD and helmet symbology, `js/hud-space.js` orbit display, `js/hud.js` other overlays, `js/input.js`, `js/audio.js`.
 `CONTRACT.md` describes the module interfaces.
 
 ## Weapons
-Keys 1 to 5 (or Z, or the button above the missile button on a phone): Sidewinder, AMRAAM, Maverick, rockets, monster trucks. All fire without a lock. Free flight in the jet adds target drones and barges. `js/sim-weapons.js` holds the numbers, `js/sim-ground.js` the barges and trucks.
+Keys 1 to 5 (or Z, or the button above the missile button on a phone): Sidewinder, AMRAAM, Maverick, rockets, monster trucks. All fire without a lock. Nothing reloads in the air: stop on the ground for two seconds, or clear a dogfight wave. Free flight in the jet adds target drones and barges. `js/sim-weapons.js` holds the numbers, `js/sim-ground.js` the barges and trucks.
 
 **Monster trucks** is a mode for small children: one button, assisted flying, no crashes.
 
@@ -28,6 +32,7 @@ Radio and warning lines are synthetic speech from Kokoro-82M (Apache-2.0). `tool
 
 ## Data
 `tools/bake_*.py` build the tiles from source data, `tools/pack.py` groups them into `data/pk`.
+- Earth from space: NASA Earth Observatory Blue Marble and Black Marble, via NASA GIBS (public domain); stars from d3-celestial 0.7.35, Olaf Frohn (BSD-3)
 - Contains modified Copernicus Sentinel data 2019 and 2023; far backdrop EOxCloudless 2016 by EOX (CC BY 4.0)
 - Buildings, roads, water: OpenStreetMap contributors, Overture Maps Foundation (ODbL)
 - Building heights: contains information licensed under the Open Government Licence - Vancouver

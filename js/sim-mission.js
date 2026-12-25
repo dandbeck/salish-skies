@@ -23,7 +23,7 @@ export class Mission {
   constructor(sim) {
     this.sim = sim; this.phase = 'canopy'; this.t = 0; this.canopy = 0; this.objective = ''; this.waypoint = null;
     this.bombers = []; this.escorts = []; this.result = null; this.reason = '';
-    this.stats = { time: 0, kills: 0, bombersDown: 0, escortsDown: 0, shots: 0, hits: 0, missilesFired: 0, takeoffTime: 0, mergeTime: 0, landed: false };
+    this.stats = { time: 0, kills: 0, bombersDown: 0, escortsDown: 0, shots: 0, hits: 0, missilesFired: 0, takeoffTime: 0, mergeTime: 0, landed: false, home: false };
     this.locked = true; this._wp = { pos: new Vector3(), label: '' }; this._q = []; this._thr0 = null; this._fast = false; this._fire0 = null;
     this._bra = 0; this._warn = 0; this._airT = 0; this._warnT = 0; this._gun = 0; this._leg = 0; this._gap = 0;
   }
@@ -221,15 +221,16 @@ export class Mission {
         break;
       case 'turnback':
         if (this.t > 9 || (!this._count(this.bombers) && this.t > 5)) {
-          this._end('success', 'Canadian airspace is secure'); this._set('rtb', 'Return to Vancouver');
+          this._end('success', 'Canadian airspace is secure'); this._set('rtb', 'Land to finish. Vancouver, runway 26 left');
           this._wp.pos.set(this._home.x, this._home.y, this._home.z); this._wp.label = 'YVR 26L';
           this.say(2.5, SC, 'Viper 1, you are cleared home. Runway two six left.');
         }
         break;
       case 'rtb': {
         const d = Math.hypot(q.pos.x - this._home.x, q.pos.z - this._home.z);
-        if (!this.stats.landed && q.alive && q.onGround && q.speed < 25 && d < 5000) {
-          this.stats.landed = true; s.score += 500; this.objective = 'Welcome home'; this.say(0.5, TW, 'Welcome home, Viper 1. Beautiful landing.');
+        if (!this.stats.landed && q.alive && q.onGround && q.speed < 25) {   // down safely anywhere ends the sortie; home earns the bonus
+          this.stats.landed = true; this.stats.home = d < 5000; this.objective = this.stats.home ? 'Welcome home' : 'Down safely';
+          if (this.stats.home) s.score += 500; if (this.stats.home) this.say(0.5, TW, 'Welcome home, Viper 1. Beautiful landing.');
         }
         break;
       }
