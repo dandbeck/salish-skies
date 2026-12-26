@@ -17,7 +17,7 @@ Keyboard, mouse, gamepad and touch controls are listed under *Controls* in the m
 URL options: `?q=low|med|high`, `?noadapt=1` (fixed render resolution).
 
 ## Code
-`js/engine.js` render pipeline, `js/shaders.js` sky, clouds, water reflections, tone mapping, `js/world.js` streamed terrain, trees and buildings,
+`js/engine.js` render pipeline, `js/shaders.js` sky, clouds, water reflections, tone mapping, `js/world.js` streamed terrain, trees and buildings, `js/local.js` the detailed square in Langford,
 `js/sim*.js` flight model, AI and mission (no rendering; `node tools/test-sim.mjs`), `js/sim-space.js` orbits, rocket and autopilot (`node tools/test-space.mjs`), `js/globe.js` Earth from space and stars, `js/aircraft.js`, `js/aircraft-more.js`, `js/cockpit.js`, `js/fx.js`,
 `js/hud-hornet.js` F/A-18 HUD and helmet symbology, `js/hud-space.js` orbit display, `js/hud.js` other overlays, `js/input.js`, `js/audio.js`.
 `CONTRACT.md` describes the module interfaces.
@@ -36,4 +36,5 @@ Radio and warning lines are synthetic speech from Kokoro-82M (Apache-2.0). `tool
 - Contains modified Copernicus Sentinel data 2019 and 2023; far backdrop EOxCloudless 2016 by EOX (CC BY 4.0)
 - Buildings, roads, water: OpenStreetMap contributors, Overture Maps Foundation (ODbL)
 - Building heights: contains information licensed under the Open Government Licence - Vancouver
+- Langford detail (`data/local`, built by `tools/local`): contains information licensed under the Open Government Licence - British Columbia (LidarBC 2023), and OpenStreetMap contributors (ODbL)
 - Terrain: Terrain Tiles (AWS open data) and their sources

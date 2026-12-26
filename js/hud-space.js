@@ -38,7 +38,7 @@ export class SpaceHud {
   /** Panel, top right on desktop, under the radar on touch. */
   panel(sim, p, touch) {
     const h = this.h, c = h.ctx, L = h.L, f = Math.max(11, L.f1), lh = f * 1.55, w = touch ? 148 : 214 * L.u, S = h.safe, on = spacey(p);
-    let x, y; if (!touch) { x = h.w - S.r - 22 - w; y = S.t + 22; } else { x = L.port ? L.rx - L.rr : L.rx - L.rr; y = L.ry + L.rr + (L.port ? 14 : 8); }
+    let x, y; if (!touch) { x = h.w - S.r - 22 - w; y = S.t + 22; } else { x = L.port ? L.rx - L.rr : L.rx - L.rr; y = L.ry + L.rr + (L.port ? 20 : 18); }
     const o = orbit(p.pos.y, vh(p), p.vel.y, p.orb), rows = [], hot = p.heat > 0.05, full = on && !(touch && !L.port && h.h < 400);
     if (on) {
       const v = vh(p);

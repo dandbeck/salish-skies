@@ -4,6 +4,7 @@ import { COMMON, SEA } from './shaders.js';
 
 export const ORIGIN_E = 511920, ORIGIN_N = 5426920, WORLD = 163840, HALF = 81920;
 const DATA = new URL('../data/', import.meta.url).href;
+import { Local, LOC_VS, LOC_FS, FINE } from './local.js';
 const G = 64, MAXL = 7;
 
 /* ---------- decode worker ---------- */
@@ -78,15 +79,18 @@ uniform sampler2D uGeo; uniform vec4 uGeoR; // texel origin xy, texels across no
 float gh(ivec2 p){ vec4 t=texelFetch(uGeo,clamp(p,ivec2(0),ivec2(int(uGeoR.w)-1)),0); float v=floor(t.b*255.+.5)*256.+floor(t.a*255.+.5); return v<4000.?v/20.:200.+(v-4000.)*.5; }
 float ghb(vec2 f){ vec2 p=uGeoR.xy+f*uGeoR.z; ivec2 i=ivec2(floor(p)); vec2 q=p-vec2(i); return mix(mix(gh(i),gh(i+ivec2(1,0)),q.x),mix(gh(i+ivec2(0,1)),gh(i+ivec2(1,1)),q.x),q.y); }
 `;
-const T_VS = COMMON.replace('precision highp sampler3D;', '') + GEO_GLSL + /* glsl */`
+const T_VS = COMMON.replace('precision highp sampler3D;', '') + GEO_GLSL + '#ifdef LOCAL\nvarying vec2 vLq;\n' + LOC_VS + '#endif\n' + /* glsl */`
 attribute float skirt; uniform float uSize; uniform vec4 uImgR; varying vec2 vF,vI; varying vec3 vRel;
 void main(){
   vec2 f=position.xz; float h=gh(ivec2(uGeoR.xy+f*uGeoR.z+.5));
+#ifdef LOCAL
+  vLq=(modelMatrix[3].xz-uLoc.xy+f*uSize)/uLoc.z; h=ghb(f); float lw=locW(vLq); if(lw>0.) h=mix(h,locH(vLq),lw);
+#endif
   vec3 p=vec3(f.x*uSize,h-skirt*uSize*.03,f.y*uSize); vec3 rel=(modelMatrix*vec4(p,1.)).xyz-uCam;
   float drop=dot(rel.xz,rel.xz)/(2.*RE); p.y-=drop; rel.y-=drop;
   vF=f; vI=uImgR.xy+f*uImgR.z; vRel=rel; gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }`;
-const T_FS = COMMON + /* glsl */`
+const T_FS = COMMON + '#ifdef LOCAL\nvarying vec2 vLq;\n' + LOC_FS + '#endif\n' + /* glsl */`
 #ifdef REFLECT_HILLS
 #define WAVE_IT 3
 #else
@@ -123,6 +127,9 @@ void main(){
   vec4 t=texture(uImg,vI); vec3 alb=dec(t.rgb); float water=(1.-smoothstep(.6,.8,t.a))*(1.-smoothstep(.10,.2,dot(alb,vec3(.33)))*step(300.,wp.y));   // bright pixels high up are ice, whatever the water mask says
   vec2 gt=(uGeoR.xy+vF*uGeoR.z+.5)/uGeoR.w; vec2 ng=texture(uGeo,gt).rg*2.-1.; vec3 n=normalize(vec3(ng.x,sqrt(max(.02,1.-dot(ng,ng))),ng.y));
   float sun=min(hillShadow(wp),cloudShadow(wp)); vec3 col; float wf=0.;
+#ifdef LOCAL
+  float lw=locW(vLq); vec4 le=(texture(uLe,vLq)*255.-128.)/127.*1.4; vec3 lc=dec(texture(uLc,vLq).rgb); water=mix(water,smoothstep(.12,-.12,le.a),lw);
+#endif
   if(water<.995){
     float lum=dot(alb,vec3(.3,.6,.1)); float veg=sat((alb.g-max(alb.r,alb.b*1.05))*45.); float forest=veg*smoothstep(.075,.04,lum); alb=mix(alb,vec3(lum)*vec3(.98,1.04,.72),veg*.34);
     vec4 a=texture(uNoise,wp.xz/23.7), b=texture(uNoise,wp.xz/141.), c=texture(uNoise,wp.xz/5.3), e=texture(uNoise,wp.xz/890.);
@@ -134,7 +141,11 @@ void main(){
     // cliffs: strata and cracks where it is steep
     float steep=smoothstep(.78,.55,n.y)*(1.-forest*.7); if(steep>.01){ float st=texture(uNoise,vec2((wp.x+wp.z)/310.,wp.y/47.)).r; float s2=texture(uNoise,vec2((wp.x-wp.z)/53.,wp.y/19.)).a; alb*=mix(1.,.55+.9*st*(.6+.7*s2),steep*(k2*.8+.2)); n=normalize(n+vec3(st-.5,0.,s2-.5)*steep*.9*k2); }
     if(d<9000.) alb=runway(alb,wp.xz,d);
-    float sm=shadowMap(vRel,vec3(0.,1.,0.)); float ndl=max(dot(n,uSunDir),0.); float snow=smoothstep(.22,.45,lum);
+    float sm=shadowMap(vRel,vec3(0.,1.,0.));
+#ifdef LOCAL
+    if(lw>0.){ float lc_=lw*(1.-.8*smoothstep(uLfar*.7,uLfar,d)); vec2 ln=texture(uLh,(vLq*576.+.5)/577.).rg*2.-1.; alb=mix(alb,locGround(lc,vLq*uLoc.z,le,d),lc_); lum=mix(lum,.1,lw); forest*=1.-lc_; n=normalize(mix(n,vec3(ln.x,sqrt(max(.02,1.-dot(ln,ln))),ln.y),lw)); sm=mix(sm,locSM(vRel,vec3(0.,1.,0.)),step(.5,lw)); }
+#endif
+ float ndl=max(dot(n,uSunDir),0.); float snow=smoothstep(.22,.45,lum);
     col=alb/PI*(uSunE*ndl*sun*sm+ambient(n)); 
     // snow and ice: sky sheen at a glance, a broad sun gloss, tight highlights on wind-polished ice, and sparkle close up
     float ice=snow*smoothstep(350.,900.,wp.y); col+=snow*(1.-ice)*uSunE*sun*pow(max(dot(n,normalize(V+uSunDir)),0.),30.)*.02;
@@ -151,7 +162,11 @@ void main(){
     col+=rwLight*vec3(1.,.72,.35);
   } 
   if(water>.005){
-    vec2 p=wp.xz; vec2 wr=seaWarp(p); float gl=uWind*seaGust(p,wr); vec4 sw=sea(p,wr,d,gl);
+    vec2 p=wp.xz; vec2 wr=seaWarp(p); float gl=uWind*seaGust(p,wr);
+#ifdef LOCAL
+    gl*=1.-.8*lw;
+#endif
+    vec4 sw=sea(p,wr,d,gl);
     if(d<700.){ vec2 pd=V.xz/max(V.y,.10); float k=1.-smoothstep(350.,700.,d); for(int i=0;i<WAVE_IT;i++){ p=wp.xz+pd*clamp(sw.w,-1.2,1.2)*k; sw=sea(p,wr,d,gl); } }          // waves have height: shift the look-up along the view ray
     float f1=exp(-d/3800.),f2=exp(-d/1200.),f3=exp(-d/330.),f5=exp(-d/60.); vec2 sl=sw.xy;
     vec3 wn=normalize(vec3(-sl.x,1.,-sl.y)); vec3 dx=dFdx(wn),dy=dFdy(wn);
@@ -193,8 +208,9 @@ vec3 c565(float c){ c=floor(c+.5); return dec(vec3(floor(c/2048.)/31.,mod(floor(
 `;
 const DEPTH_FS = `precision highp float; void main(){ gl_FragColor=vec4(1.); }`;
 const H_VS = COMMON.replace('precision highp sampler3D;', '') + SURF + /* glsl */`
-attribute vec4 iA,iB; attribute float part; varying vec3 vRel,vC,vL; varying vec4 vK; uniform float uFar;
+attribute vec4 iA,iB; attribute float part; varying vec3 vRel,vC,vL; varying vec4 vK; uniform float uFar; uniform vec4 uHide;
 void main(){
+  vec2 hq=modelMatrix[3].xz-uHide.xy+iA.xy/12.5; if(uHide.w>0.&&min(hq.x,hq.y)>8.&&max(hq.x,hq.y)<uHide.z-8.){ gl_Position=vec4(2.,2.,2.,1.); return; }
   float seed=hash12(iA.xy*.017+iB.zz); float L=iA.z*.1,W=iA.w*.1,h=iB.x*.1; float a=iB.y/65535.*PI; float c=cos(a),s=sin(a);
   float gab=step(.24,fract(seed*7.3)); float ev=mix(h,max(h-min(W*.36,h*.45),h*.5),gab);
   vec3 p=position; float y=p.y<.5?-3.:(p.y<1.5?ev:h); vec2 sz=vec2(L,W)*.5; if(part>.5) sz+=.45; 
@@ -253,13 +269,14 @@ const S_FS = COMMON + SURF + /* glsl */`
 varying vec3 vRel,vCol; void main(){ vec3 n=flatN(vRel); vec3 wp=vRel+uCam; vec3 V=-normalize(vRel); float sun=min(hillShadow(wp),cloudShadow(wp))*shadowMap(vRel,n); float b=.88+.2*texture(uNoise,vec2(wp.x+wp.z,wp.y)/19.).r;
  vec3 c=vCol*b/PI*(uSunE*max(dot(n,uSunDir),0.)*sun+ambient(n)); c+=sky(reflect(-V,n)*vec3(1.,.5,1.)+vec3(0.,.4,0.))*.035; gl_FragColor=vec4(c,1.); }`;
 const TR_VS = COMMON.replace('precision highp sampler3D;', '') + GEO_GLSL + /* glsl */`
-uniform sampler2D uImg; uniform vec4 uImgR,uPatch; uniform float uSize,uTreeR,uCells; varying vec3 vRel,vN,vA; varying float vY;
+uniform sampler2D uImg; uniform vec4 uImgR,uPatch,uHide; uniform float uSize,uTreeR,uCells; varying vec3 vRel,vN,vA; varying float vY;
 void main(){
   float id=float(gl_InstanceID); vec2 c=vec2(mod(id,uCells),floor(id/uCells)); vec2 wc=uPatch.zw*uCells+c; vec2 r=hash22(mod(wc,8192.)+3.1); vec2 r2=hash22(mod(wc,8192.)+71.7);
   float cs=320./uCells; vec2 loc=uPatch.xy+(c+.08+r*.84)*cs; vec2 f=loc/uSize;
   vec4 t=textureLod(uImg,uImgR.xy+f*uImgR.z,1.); vec3 a=dec(t.rgb); float lum=dot(a,vec3(.3,.6,.1));
   float veg=sat((a.g-max(a.r*1.0,a.b*1.05))*95.); float p=veg*smoothstep(.105,.045,lum); 
   bool on=t.a>.86&&r2.x<p*1.08;
+  if(uHide.w>0.){ vec2 hq=modelMatrix[3].xz-uHide.xy+loc; hq=min(hq,uHide.z-hq); if(min(hq.x,hq.y)>45.*r2.y) on=false; }
   float y=ghb(f); vec3 b=vec3(loc.x,y,loc.y); vec3 rel=(modelMatrix*vec4(b,1.)).xyz-uCam; float d=length(rel.xz); if(!on||d>uTreeR||y<.9){ gl_Position=vec4(2.,2.,2.,1.); vRel=vec3(0.);vN=vec3(0.);vA=vec3(0.);vY=0.; return; }
   float dense=smoothstep(.06,.03,lum); float H=mix(7.,14.,dense)*(.65+.8*r2.y)*smoothstep(uTreeR,uTreeR*.8,d)*mix(1.,.6,smoothstep(900.,1700.,y)); float W=H*mix(.46,.29,dense)*(.85+.4*r.x);
   float an=r.y*6.28; float ca=cos(an),sa=sin(an); vec3 q=position; q.xz=mat2(ca,-sa,sa,ca)*q.xz; vec3 lp=q*vec3(W,H,W); lp.y-=.4;
@@ -276,7 +293,7 @@ export class World {
   constructor(renderer, shared, q) {
     this.r = renderer; this.u = shared; this.q = q; this.scene = new THREE.Scene(); this.scene.matrixWorldAutoUpdate = true;
     this.quads = new Map(); this.uploads = []; this.inflight = 0; this.want = []; this.frame = 0; this.leaves = []; this.pool = []; this.cells = new Map(); this.stats = {}; this.ready = 0;
-    this.frustum = new THREE.Frustum(); this.box = new THREE.Box3(); this.m4 = new THREE.Matrix4();
+    this.frustum = new THREE.Frustum(); this.box = new THREE.Box3(); this.m4 = new THREE.Matrix4(); this.local = new Local(this);
   }
   async init(onProgress) {
     const [idx, geoj, wb, rb, over] = await Promise.all([get('index.json', 'json'), get('geo.json', 'json'), get('world.bin'), get('root.bin'), loadImg('img/root.webp')]);
@@ -293,11 +310,11 @@ export class World {
   }
   node(L, x, y, ox, oz, size, iq, gq) { return { L, x, y, ox, oz, size, iq, gq, kids: null }; }
   materials() {
-    const defs = {}; if (this.q.shadows) defs.USE_SM = 1; const u = this.u;
+    const defs = {}; if (this.q.shadows) defs.USE_SM = 1; const u = this.u; u.uHide = this.local.hide;
     const mk = (vs, fs, un = {}, d = {}) => new THREE.ShaderMaterial({ vertexShader: vs, fragmentShader: '#define FRAG\n' + fs, uniforms: { ...u, ...un }, defines: { ...defs, ...d } });
     this.mk = mk; u.uH.value = this.hTex; u.uOver.value = this.overTex;
     const td = this.q.hillReflect ? { REFLECT_HILLS: 1 } : {};
-    this.terrainMat = () => { const m = mk(T_VS, T_FS, { uImg: { value: null }, uGeo: { value: null }, uGeoR: { value: new THREE.Vector4() }, uImgR: { value: new THREE.Vector4() }, uSize: { value: 1 } }, td); return m; };
+    this.terrainMat = loc => { const m = mk(T_VS, T_FS, { ...(loc && this.local.u), uImg: { value: null }, uGeo: { value: null }, uGeoR: { value: new THREE.Vector4() }, uImgR: { value: new THREE.Vector4() }, uSize: { value: 1 } }, loc ? { ...td, LOCAL: 1 } : td); return m; };
     this.houseMat = mk(H_VS, H_FS, { uFar: { value: this.q.houseR } }); this.polyMat = mk(P_VS, P_FS); this.statMat = mk(S_VS, S_FS); this.statMat.side = THREE.DoubleSide; this.houseMat.side = THREE.DoubleSide;
     this.depthMats = new Map([[this.houseMat, mk(H_VS, DEPTH_FS, { uFar: this.houseMat.uniforms.uFar })], [this.polyMat, mk(P_VS, DEPTH_FS)], [this.statMat, mk(S_VS, DEPTH_FS)]]);
     for (const m of this.depthMats.values()) { m.side = THREE.DoubleSide; m.colorWrite = false; }
@@ -331,7 +348,7 @@ export class World {
   isWater(x, z) { return this.heightAt(x, z) < .6; }
   obstacleAt(x, z) {
     const g = this.heightAt(x, z), c = this.cells.get(Math.floor((x + HALF) / 5120) + '_' + Math.floor((z + HALF) / 5120)); if (!c || !c.grid) return g;
-    const lx = x - c.ox, lz = z - c.oz, l = c.grid.get(Math.floor(lx / 80) * 1000 + Math.floor(lz / 80)); let top = g; if (l) for (const p of l) if (p.y > top && pip(c.V, p.s, p.n, lx, lz)) top = p.y; return top;
+    const lx = x - c.ox, lz = z - c.oz, l = c.grid.get(Math.floor(lx / 80) * 1000 + Math.floor(lz / 80)); let top = g; if (l) for (const p of l) if (p.y > top && !(p.loc && this.local.on) && pip(c.V, p.s, p.n, lx, lz)) top = p.y; return top;
   }
   /* --- streaming --- */
   request(key, pri, L, x, y) {
@@ -357,7 +374,7 @@ export class World {
   }
   visit(n, cx, cy, cz) {
     const gq = n.gq, dx = Math.max(n.ox - cx, 0, cx - n.ox - n.size), dz = Math.max(n.oz - cz, 0, cz - n.oz - n.size), dy = Math.max(cy - gq.hi, gq.lo - cy, 0), d = Math.hypot(dx, dy, dz);
-    if (n.L < MAXL && d < n.size * this.q.lod) {
+    if (n.L < (this.local.hit(n) ? FINE : MAXL) && d < n.size * this.q.lod * (n.L < 8 ? 1 : n.L === 9 && !this.q.shadows ? .3 : .75)) {
       const L = n.L, hasOwn = L <= 4 || (L === 5 && this.hi5.has(n.x + '_' + n.y)) || (L === 6 && this.hi6.has(n.x + '_' + n.y)); let q = null, ok = true;
       if (hasOwn) { q = this.request(keyOf(L, n.x, n.y), d / n.size + L * .15, L, n.x, n.y); ok = q.st === 3; }
       if (ok) {
@@ -373,7 +390,7 @@ export class World {
     const c = (g.n - 1) / g.size; u.uGeoR.value.set((n.ox - g.ox) * c, (n.oz - g.oz) * c, s * c, g.n);
   }
   update(cam) {
-    this.frame++; const p = cam.position, cx = p.x, cy = p.y, cz = p.z; this.leaves.length = 0;
+    this.frame++; this.local.update(cam); const p = cam.position, cx = p.x, cy = p.y, cz = p.z; this.leaves.length = 0;
     this.visit(this.root, cx, cy, cz);
     for (const f of this.far) {
       if (f.st === 0 && this.inflight < 3 && this.ready > 20) { f.st = 1; const sz = WORLD; Promise.all([loadImg(`img/far/${f.x}_${f.y}.webp`), get(`hgt/far/${f.x}_${f.y}.bin`).then(b => geo(b, 257, 4, 320))]).then(([img, g]) => { const q = { ox: f.ox, oz: f.oz, size: sz, img, geo: geoTex(g), n: g.n, lo: g.lo, hi: g.hi }; f.nodes = [0, 1, 2, 3].map(i => this.node(9, 0, 0, f.ox + (i & 1) * sz / 2, f.oz + (i >> 1) * sz / 2, sz / 2, q, q)); f.n = g.n; f.H = Int16Array.from(g.H, h => h * 10); f.st = 3; }).catch(() => { f.st = 0; }); }
@@ -381,14 +398,14 @@ export class World {
     }
     this.pump(); this.ready = 0; for (const q of this.quads.values()) if (q.st === 3) this.ready++;
     this.m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this.frustum.setFromProjectionMatrix(this.m4);
-    let k = 0; this.nearLeaves = [];
+    let k = 0, kl = 0; this.nearLeaves = [];
     for (const n of this.leaves) {
-      const far = Math.max(Math.abs(n.ox + n.size / 2 - cx), Math.abs(n.oz + n.size / 2 - cz)) + n.size, drop = far * far / 12742000; this.box.min.set(n.ox, n.gq.lo - 60 - drop, n.oz); this.box.max.set(n.ox + n.size, n.gq.hi + 40, n.oz + n.size); if (n.L >= 5 && n.L < 9) this.nearLeaves.push(n);
+      const far = Math.max(Math.abs(n.ox + n.size / 2 - cx), Math.abs(n.oz + n.size / 2 - cz)) + n.size, drop = far * far / 12742000; this.box.min.set(n.ox, n.gq.lo - 60 - drop, n.oz); this.box.max.set(n.ox + n.size, n.gq.hi + 40, n.oz + n.size); if (n.L >= 5 && n.size < 6000) this.nearLeaves.push(n);
       if (!this.frustum.intersectsBox(this.box)) continue;
-      let m = this.pool[k]; if (!m) { m = new THREE.Mesh(this.grid, this.terrainMat()); m.frustumCulled = false; m.matrixAutoUpdate = false; this.pool.push(m); this.scene.add(m); } k++;
+      const loc = this.local.hit(n), pool = loc ? this.local.pool : this.pool; let m = pool[loc ? kl : k]; if (!m) { m = new THREE.Mesh(this.grid, this.terrainMat(loc)); m.frustumCulled = false; m.matrixAutoUpdate = false; pool.push(m); this.scene.add(m); } if (loc) kl++; else k++;
       m.visible = true; this.bind(m.material.uniforms, n); m.matrix.makeTranslation(n.ox, 0, n.oz); m.matrixWorldNeedsUpdate = true; m.renderOrder = n.size;
     }
-    for (let i = k; i < this.pool.length; i++) this.pool[i].visible = false; this.stats.tiles = k; this.stats.quads = this.quads.size;
+    for (let i = k; i < this.pool.length; i++) this.pool[i].visible = false; for (let i = kl; i < this.local.pool.length; i++) this.local.pool[i].visible = false; this.stats.tiles = k + kl; this.stats.quads = this.quads.size;
     this.trees(cx, cy, cz); this.buildings(cx, cy, cz); this.nearRunways(cx, cz);
   }
   get loading() { return this.want.length + this.inflight + this.uploads.length; }
@@ -396,7 +413,7 @@ export class World {
     let k = 0; const R = this.q.treeR, S = 320; const agl = cy - this.heightAt(cx, cz);
     if (R && agl < R * 1.2) { const i0 = Math.floor((cx + HALF - R) / S), i1 = Math.floor((cx + HALF + R) / S), j0 = Math.floor((cz + HALF - R) / S), j1 = Math.floor((cz + HALF + R) / S);
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const x = i * S - HALF, z = j * S - HALF, ddx = x + 160 - cx, ddz = z + 160 - cz; if (ddx * ddx + ddz * ddz > (R + 160) ** 2) continue;
+        const x = i * S - HALF, z = j * S - HALF, ddx = x + 160 - cx, ddz = z + 160 - cz; if (ddx * ddx + ddz * ddz > (R + 160) ** 2 || this.local.covers(x, z, S)) continue;
         let n = null; for (const l of this.nearLeaves) if (x >= l.ox && z >= l.oz && x < l.ox + l.size && z < l.oz + l.size) { n = l; break; } if (!n || n.gq.hi < 1) continue;
         const h = this.heightAt(x + 160, z + 160); this.box.min.set(x, h - 190, z); this.box.max.set(x + S, h + 220, z + S); if (!this.frustum.intersectsBox(this.box)) continue;
         let m = this.treePool[k]; if (!m) { const mt = this.mk(TR_VS, TR_FS, { uImg: { value: null }, uGeo: { value: null }, uGeoR: { value: new THREE.Vector4() }, uImgR: { value: new THREE.Vector4() }, uSize: { value: 1 }, uPatch: { value: new THREE.Vector4() }, uTreeR: { value: R }, uCells: { value: this.treeCells } }); mt.side = THREE.DoubleSide; m = new THREE.Mesh(this.treeGeo, mt); m.frustumCulled = false; m.matrixAutoUpdate = false; this.treePool.push(m); this.scene.add(m); } k++;
@@ -421,17 +438,19 @@ export class World {
       const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', this.hPos); g.setAttribute('part', this.hPart); g.setAttribute('iA', new THREE.InstancedBufferAttribute(A, 4)); g.setAttribute('iB', new THREE.InstancedBufferAttribute(B, 4)); g.instanceCount = n;
       const x = (s & 3) * 1280 + 640, z = (s >> 2) * 1280 + 640; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, (lo + hi) / 2, z), 930 + (hi - lo) / 2); const m = new THREE.Mesh(g, this.houseMat); m.position.set(c.ox, 0, c.oz); m.userData = { house: true, x: c.ox + x, z: c.oz + z }; m.visible = false; this.scene.add(m); c.meshes.push(m); }
     if (np) { const cnt = u16(np), ht = u16(np), bs = u16(np), col = u16(np); u16(np); const vx = u16(nv), vz = u16(nv), V = c.V = new Float32Array(nv * 2); for (let a = 0; a < nv; a++) { V[a * 2] = vx[a] / 11.5 - 200; V[a * 2 + 1] = vz[a] / 11.5 - 200; }
-      let tv = 0; for (let a = 0; a < np; a++) tv += cnt[a] * 5; const P = new Float32Array(tv * 3), A = new Float32Array(tv * 4), B = new Float32Array(tv * 2), I = []; let v = 0, s = 0; c.grid = new Map(); let hi = 0, lo = 1e9; const put = (x, y, z, u, r, h, b0, cl, sd) => { P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z; A[v * 4] = u; A[v * 4 + 1] = r; A[v * 4 + 2] = h; A[v * 4 + 3] = b0; B[v * 2] = cl; B[v * 2 + 1] = sd; return v++; };
+      let tv = 0; for (let a = 0; a < np; a++) tv += cnt[a] * 5; const P = new Float32Array(tv * 3), A = new Float32Array(tv * 4), B = new Float32Array(tv * 2), Ia = [], Il = []; let v = 0, s = 0; c.grid = new Map(); let hi = 0, lo = 1e9; const put = (x, y, z, u, r, h, b0, cl, sd) => { P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z; A[v * 4] = u; A[v * 4 + 1] = r; A[v * 4 + 2] = h; A[v * 4 + 3] = b0; B[v * 2] = cl; B[v * 2 + 1] = sd; return v++; };
       let t0 = performance.now(); for (let a = 0; a < np; a++) { const n = cnt[a]; if (bs[a] > 16500) { s += n; continue; }          // map errors: nothing is built on the glaciers above 1,650 m
-        const h = ht[a] / 10, b0 = bs[a] / 10, y1 = b0 + h, sd = ((V[s * 2] * 12.9898 + V[s * 2 + 1] * 78.233) * 43.7585 % 1 + 1) % 1; let u = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; const ring = []; hi = Math.max(hi, y1); lo = Math.min(lo, b0);
+        const h = ht[a] / 10, b0 = bs[a] / 10, y1 = b0 + h, sd = ((V[s * 2] * 12.9898 + V[s * 2 + 1] * 78.233) * 43.7585 % 1 + 1) % 1; const loc = this.local.inside(V[s * 2] + c.ox, V[s * 2 + 1] + c.oz, 8), I = loc ? Il : Ia; let u = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; const ring = []; hi = Math.max(hi, y1); lo = Math.min(lo, b0);
         for (let e = 0; e < n; e++) { const p = s + e, q = s + (e + 1) % n, ax = V[p * 2], az = V[p * 2 + 1], bx = V[q * 2], bz = V[q * 2 + 1], l = Math.hypot(bx - ax, bz - az), i0 = put(ax, b0 - 5, az, u, 0, h, b0, col[a], sd); put(bx, b0 - 5, bz, u + l, 0, h, b0, col[a], sd); put(bx, y1, bz, u + l, 0, h, b0, col[a], sd); put(ax, y1, az, u, 0, h, b0, col[a], sd); u += l; I.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3); ring.push(new THREE.Vector2(ax, az)); x0 = Math.min(x0, ax); x1 = Math.max(x1, ax); z0 = Math.min(z0, az); z1 = Math.max(z1, az); }
         const r0 = v; for (const w of ring) put(w.x, y1, w.y, 0, 1, h, b0, col[a], sd); for (const t of THREE.ShapeUtils.triangulateShape(ring, [])) I.push(r0 + t[0], r0 + t[2], r0 + t[1]);
-        const rec = { s, n, y: y1 }; for (let gx = Math.floor(x0 / 80); gx <= Math.floor(x1 / 80); gx++) for (let gz = Math.floor(z0 / 80); gz <= Math.floor(z1 / 80); gz++) { const kk = gx * 1000 + gz; let l = c.grid.get(kk); if (!l) c.grid.set(kk, l = []); l.push(rec); } s += n;
+        const rec = { s, n, y: y1, loc }; for (let gx = Math.floor(x0 / 80); gx <= Math.floor(x1 / 80); gx++) for (let gz = Math.floor(z0 / 80); gz <= Math.floor(z1 / 80); gz++) { const kk = gx * 1000 + gz; let l = c.grid.get(kk); if (!l) c.grid.set(kk, l = []); l.push(rec); } s += n;
         if (performance.now() - t0 > 6) { await new Promise(r => setTimeout(r)); t0 = performance.now(); } }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('aA', new THREE.BufferAttribute(A, 4)); g.setAttribute('aB', new THREE.BufferAttribute(B, 2)); g.setIndex(I); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(2560, (lo + hi) / 2, 2560), 3750 + (hi - lo) / 2); for (const at of [g.attributes.position, g.attributes.aA, g.attributes.aB, g.index]) at.onUpload(function () { this.array = null; });
-      const m = new THREE.Mesh(g, this.polyMat); this.polyMat.side = THREE.DoubleSide; m.position.set(c.ox, 0, c.oz); this.scene.add(m); c.meshes.push(m); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('aA', new THREE.BufferAttribute(A, 4)); g.setAttribute('aB', new THREE.BufferAttribute(B, 2)); const nI = Ia.length; for (const i of Il) Ia.push(i); g.setIndex(Ia); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(2560, (lo + hi) / 2, 2560), 3750 + (hi - lo) / 2); for (const at of [g.attributes.position, g.attributes.aA, g.attributes.aB, g.index]) at.onUpload(function () { this.array = null; });
+      const m = new THREE.Mesh(g, this.polyMat); this.polyMat.side = THREE.DoubleSide; m.position.set(c.ox, 0, c.oz); this.scene.add(m); c.meshes.push(m); if (Il.length) { m.userData.nI = nI; if (this.local.on) g.setDrawRange(0, nI); } }
     c.ready = true;
   }
+  /** Show or hide the ordinary buildings where the detailed square has its own. */
+  setLocal(on) { for (const c of this.cells.values()) for (const m of c.meshes) if (m.userData.nI !== undefined) m.geometry.setDrawRange(0, on ? m.userData.nI : Infinity); }
   nearRunways(x, z) { if (this.frame % 30 !== 1) return; const d = r => { const ax = r[0], az = r[1], bx = r[3] - ax, bz = r[4] - az, t = Math.min(1, Math.max(0, ((x - ax) * bx + (z - az) * bz) / (bx * bx + bz * bz))); return Math.hypot(ax + bx * t - x, az + bz * t - z); }; const l = this.runways.map(r => [d(r), r]).sort((a, b) => a[0] - b[0]); for (let i = 0; i < 3; i++) { const r = l[i][1]; this.u.uRw.value[i].set(r[0], r[1], r[3], r[4]); this.u.uRwW.value[i].set(l[i][0] < 12000 ? r[6] : 0, 0); } }
   /* --- bridges and landmark buildings --- */
   buildStatics() {
