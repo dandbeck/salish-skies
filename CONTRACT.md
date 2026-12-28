@@ -92,3 +92,11 @@ Canopy motor whine + clunk/seal (air gets muffled as canopy closes), engine spoo
 - Player state: `fuel burn heat grip auto wait orb{ap,pe,period,circ,...}`. `sim.setAuto('off'|'orbit'|'pro'|'retro'|'home')`. Never set `pos` without `vel` in orbit.
 - `controls.time = 1 | -1` asks for faster or slower time; `sim.warp` is what you got. `_warpMax()` decides, and refuses in co-op.
 - `Globe` loads `data/earth/` the first time the camera is above 5 km or 90 km out.
+
+## Under water (js/seabed.js, js/sim-sea.js, js/seascape.js, js/sealife.js, js/hud-sea.js)
+- `PARAMS[kind].diver` turns it on. `sim.sea` (a `Sea`: animals, sonar, log) exists only while a diver is flown, and only if the world has `world.sea` (a `Seabed`). Every other aircraft still ditches or crashes.
+- `player.wet` is the switch: `Sim._swim` flies it instead of `stepPilot`, the camera stays below the surface (`seaCam`), the HUD hands over to `SeaHud`, and `Engine.render` calls `renderSea`, which draws `seascape.scene` instead of the land, sky and clouds. Bloom, tone mapping and cockpit are shared (`finish`).
+- `world.heightAt` is still 0 over the sea. The floor is `world.sea.bedAt(x, z)`, a pure function of place: surveyed depth on a 40 m grid, plus invented rock. What is drawn and what is bumped into use the same function, and `rocksIn` / `archIn` / `push` do the same for boulders and arches. Tiles load on `ensure(x, z, r)`; nothing loads until a diver flies.
+- Animals are simulated in `Sea` (`KINDS` holds sizes, speeds, depths and facts) and drawn by `Seascape.life`, which is also rendered above water, so whales can leap. Fish are drawn only: their motion is in the vertex shader.
+- Events: `splash`(pos, size, 'in'|'out'|'animal') `bump`(pos, 0..1) `ping`(pos) `spotted`(KIND, key).
+- Colours under water use their own units: exposure is fixed at 1 there, and `TIME` in seascape.js sets the light for each time of day.

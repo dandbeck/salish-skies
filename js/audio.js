@@ -8,7 +8,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 const fin = (v, d = 0) => (Number.isFinite(v) ? v : d);
 const KID = /shot!|Kaboom|Wow|got one|monster|Truck away/;
-const SOUND = 343, MAX_SHOTS = 18;
+const SOUND = 343, MAX_SHOTS = 18, SING = { orca: 1, humpback: 1, blue: 1, dolphin: 1 };
 
 export class GameAudio {
   constructor(opts = {}) {
@@ -62,6 +62,8 @@ export class GameAudio {
     on('kill', (plane, byPlayer) => { if (byPlayer) { this.blip(880, 0.07, 0.07); this.blip(1320, 0.12, 0.07, 0.08); } });
     on('radio', (r) => this.radio(r));
     on('belly', (p, kind, s) => { this._thump(95, 30, 1.2, 0.5); this._burst({ f0: kind === 'water' ? 1400 : 800, f1: 250, q: 0.5, gain: 1.1, dur: kind === 'water' ? 1.3 : 0.7 }); }); on('scrape', (p, kind, k) => this.scrape(kind, k));
+    on('splash', (pos, s, k) => this.splash(pos, s, k)); on('bump', (pos, k) => { this._thump(120, 45, 0.9 * k, 0.25); this._burst({ buf: this.brown, type: 'lowpass', f0: 500, f1: 120, gain: 0.8 * k, dur: 0.3 }); });
+    on('ping', () => this.ping()); on('spotted', () => { [660, 880, 1175].forEach((f, i) => this.blip(f, 0.28, 0.09, i * 0.09)); });
     on('weapon', () => this.blip(520, 0.04, 0.06)); on('thud', (o) => this.thud(o.pos)); on('launch', (o) => this.whee(o.pos)); on('truck', () => this.truckAway());
     on('message', (m) => { const x = m && m.text ? m.text : m; if (CLIPS[x]) this.warn(x, KID.test(x) ? 0.8 : 2.5, /inbound|Wave/.test(x)); });
     on('incoming', (b) => { if (b && sim.player && sim.player.kind !== 'cessna') this.warn('missile', 6); });
@@ -135,6 +137,9 @@ export class GameAudio {
     this.wTone = cue(); const wF = this._filter('lowpass', 2600, 0.5); wF.connect(this.wTone); this.wa = this._osc('square', 1500, 0.5, wF);
     this.wLfo = this._osc('square', 6, 320, this.wa.o.frequency);
     this.horn = cue(); const hF = this._filter('bandpass', 1150, 1.4); hF.connect(this.horn); this.hr = this._osc('sawtooth', 455, 0.8, hF); this._osc('sine', 5.3, 7, this.hr.o.frequency);
+    // Under water: a slow low rush, and an echoing space for the whales to sing in
+    this.deep = this._bed(this.brown, 'lowpass', 210, 0.5, 0.45, this.bus); this.flow = this._bed(this.white, 'bandpass', 420, 0.6, 0.4, this.bus);
+    this.song = ctx.createGain(); this.song.gain.value = 1; const d1 = ctx.createDelay(1), d2 = ctx.createDelay(1), fb = ctx.createGain(), wl = this._filter('lowpass', 1500, 0.4), wet = ctx.createGain(); d1.delayTime.value = 0.31; d2.delayTime.value = 0.47; fb.gain.value = 0.5; wet.gain.value = 0.55; this.song.connect(this.bus); this.song.connect(d1); d1.connect(wl).connect(d2).connect(fb).connect(d1); wl.connect(wet).connect(this.bus); d2.connect(wet);
     this.static = this._bed(this.white, 'bandpass', 1700, 0.9, 1.1, this.bus);       // radio carrier hiss
   }
 
@@ -206,8 +211,10 @@ export class GameAudio {
     const strain = 1 - 0.22 * smooth((can - 0.8) / 0.2);
     this._set(this.mo1.o.frequency, 214 * strain, 0.08); this._set(this.mo2.o.frequency, 860 * strain, 0.08);
     const shut = cess ? 3400 : 2000;
-    this._set(this.cabin.frequency, inside ? 11000 * Math.pow(shut / 11000, seal) : 17000, 0.1);
-    this._set(this.cabinG.gain, inside ? 1.15 - 0.35 * seal : 1, 0.1);
+    const wet = !!p && p.wet;
+    this._set(this.cabin.frequency, wet ? 420 : inside ? 11000 * Math.pow(shut / 11000, seal) : 17000, wet ? 0.04 : 0.1);
+    this._set(this.cabinG.gain, wet ? 0.55 : inside ? 1.15 - 0.35 * seal : 1, 0.1);
+    this._set(this.deep.g.gain, wet ? 0.34 : 0, 0.15); this._set(this.flow.g.gain, wet ? clamp(v / 75, 0, 1.4) ** 1.5 * 0.13 : 0, 0.15); this._set(this.flow.f.frequency, 260 + v * 6, 0.15); if (wet && sim.sea) this._whales(sim, p);
 
     const J = live && !cess ? (inside ? (p.burn > 0.02 ? 0.85 : 0.12 + 0.88 * thin) : Math.max(0.04, thin)) : 0, pw = rpm * rpm;
     this._set(this.jRumble.g.gain, J * (0.14 + 0.36 * pw)); this._set(this.jRumble.f.frequency, 130 + 330 * rpm);
@@ -225,7 +232,7 @@ export class GameAudio {
     this._set(this.prop.g.gain, C * (0.025 + 0.06 * rpm)); this._set(this.propAm.gain, C * (0.05 + 0.18 * rpm)); this._set(this.prop.f.frequency, 260 + 420 * rpm);
 
     const q = clamp(v * thin / (cess ? 75 : 300), 0, 1.6), aoa = p ? Math.abs(fin(p.aoa)) : 0, brk = p ? fin(p.brake) : 0;
-    this._set(this.wind.g.gain, live * (q * q * (cess ? 0.13 : 0.15) * (1 + brk * 0.6) + (inside ? 0.02 * (1 - seal) : 0)), 0.12);
+    this._set(this.wind.g.gain, (wet ? 0 : live) * (q * q * (cess ? 0.13 : 0.15) * (1 + brk * 0.6) + (inside ? 0.02 * (1 - seal) : 0)), 0.12);
     this._set(this.wind.f.frequency, 320 + 900 * q, 0.12);
     const load = p ? clamp((Math.abs(fin(p.g, 1)) - 4) / 5, 0, 1) : 0, gnd = !!p && p.onGround;
     this._set(this.buffet.g.gain, live && !gnd ? clamp(fin(p.stall) * 0.7 + load * 0.45 + clamp(aoa - 0.2, 0, 0.3) + brk * 0.25, 0, 0.9) * clamp(v / 40, 0, 1) : 0, 0.08);
@@ -244,7 +251,7 @@ export class GameAudio {
     this._set(this.foeGun.g.gain, fg * 0.6, fg ? 0.01 : 0.04);
 
     // Fly-by with doppler
-    if (foe && fd < 2500 && p) {
+    if (foe && fd < 2500 && p && !wet) {
       const dx = foe.pos.x - cam.x, dy = foe.pos.y - cam.y, dz = foe.pos.z - cam.z, inv = 1 / Math.max(fd, 1);
       const rel = ((foe.vel.x - p.vel.x) * dx + (foe.vel.y - p.vel.y) * dy + (foe.vel.z - p.vel.z) * dz) * inv;
       const heavy = foe.kind === 'bear' || foe.kind === 'cessna';               // droning turboprops sit lower and carry further
@@ -370,6 +377,29 @@ export class GameAudio {
 
   /** Going through Mach 1, heard from inside: a double thud through the airframe. */
   boom() { if (!this.ctx || this.paused) return; this._thump(74, 26, 1.2, 0.5); this._thump(62, 24, 0.9, 0.6, 0.13); this._burst({ f0: 420, f1: 110, q: 0.6, gain: 0.7, atk: 0.01, dur: 0.9 }); }
+
+  /** Something heavy goes into the water, or comes out of it. */
+  splash(pos, s = 1, kind) {
+    if (!this.ctx || !this._ok('splash', 0.12)) return; const own = kind !== 'animal', w = own ? { d: 0, pan: 0 } : this._where(pos), under = !!this.sim.player.wet, a = clamp(s, 0.4, 2) * (own ? 0.9 : 1 / (1 + (w.d / 120) ** 1.4)), at = own ? 0 : Math.min(w.d / (under ? 1480 : SOUND), 3); if (a < 0.02) return;
+    this._thump(kind === 'out' ? 90 : 130, 34, 0.9 * a, 0.4, at); this._burst({ f0: under && !own ? 500 : 1700, f1: 380, q: 0.4, gain: 0.95 * a, atk: 0.015, dur: 1.3, at, pan: w.pan }); this._burst({ buf: this.brown, type: 'lowpass', f0: 900, f1: 130, gain: 1.1 * a, atk: 0.02, dur: 1.1, at, pan: w.pan });
+    if (kind === 'in') for (let i = 0; i < 9; i++) this._voice([[0, 260 + Math.random() * 500], [0.07, 620 + Math.random() * 900]], 0.05, 0.25 + i * 0.11 + Math.random() * 0.08, 0.08, (Math.random() - 0.5));      // bubbles
+  }
+  ping() { if (!this.ctx || !this._ok('ping', 1)) return; this._voice([[0, 1480], [0.5, 1440]], 0.26, 0, 0.7, 0); this.sang = this.ctx.currentTime + 1.6; }
+  /** One sung note: [seconds, hertz] points, with a little vibrato and a soft overtone. */
+  _voice(P, gain, at, dur, pan, type = 'sine', vib = 0, over = 0) {
+    const c = this.ctx, t = c.currentTime + at, g = c.createGain(), pn = this._pan(), L = []; if (this._shots >= MAX_SHOTS + 14) return; g.gain.value = 0; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + Math.min(0.12, dur * 0.25)); g.gain.setValueAtTime(gain, t + dur * 0.6); g.gain.linearRampToValueAtTime(0, t + dur); if (pn.pan) pn.pan.value = clamp(pan, -1, 1);
+    for (const [k, v] of over ? [[1, 1], [2, over], [3, over * 0.5]] : [[1, 1]]) { const o = c.createOscillator(), h = c.createGain(); o.type = type; h.gain.value = v; o.frequency.setValueAtTime(P[0][1] * k, t); for (const [s, f] of P.slice(1)) o.frequency.exponentialRampToValueAtTime(Math.max(20, f * k), t + s); if (vib) { const l = c.createOscillator(), m = c.createGain(); l.frequency.value = 4 + Math.random() * 3; m.gain.value = vib * P[0][1] * k; l.connect(m).connect(o.frequency); l.start(t); l.stop(t + dur); } o.connect(h).connect(g); o.start(t); o.stop(t + dur + 0.05); L.push(o); }
+    g.connect(pn).connect(this.song); this._shots++; L[0].onended = () => { this._shots--; pn.disconnect(); g.disconnect(); };
+  }
+  /** Now and then the nearest singers call. Orcas squeal, humpbacks moan, dolphins whistle and click, the blue whale is felt more than heard. */
+  _whales(sim, p) {
+    const now = this.ctx.currentTime; if (now < (this.sang || 0)) return; const l = []; for (const g of sim.sea.groups) if (g.placed && g.kind in SING) { const a = g.m[(Math.random() * g.m.length) | 0], w = this._where(a.pos); if (w.d < 700) l.push([w, g.kind]); }
+    this.sang = now + (sim.sea.called > 0 ? 1.4 : 3.5) + Math.random() * (sim.sea.called > 0 ? 1.5 : 5); if (!l.length) return; const [w, k] = l[(Math.random() * l.length) | 0], a = 1 / (1 + (w.d / 190) ** 1.2), r = Math.random, V = (P, g, at, d, ...x) => this._voice(P, g * a, at, d, w.pan, ...x);
+    if (k === 'orca') for (let i = 0, t = 0; i < 2 + r() * 2; i++) { const f = 520 + r() * 500, d = 0.45 + r() * 0.6; V([[0, f], [d * 0.3, f * (1.2 + r() * 0.5)], [d * 0.8, f * (0.8 + r() * 0.5)], [d, f * 2.1]], 0.13, t, d, 'triangle', 0.02, 0.35); t += d + 0.1 + r() * 0.3; }
+    else if (k === 'humpback') for (let i = 0, t = 0; i < 2 + r() * 2; i++) { const f = 130 + r() * 230, d = 1.3 + r() * 1.6; V([[0, f], [d * 0.45, f * (1.3 + r() * 0.8)], [d, f * (0.6 + r() * 0.3)]], 0.24, t, d, 'sine', 0.025, 0.4); t += d * 0.9; }
+    else if (k === 'blue') V([[0, 52], [2.6, 44], [3.6, 39]], 0.55, 0, 3.8, 'sine', 0.01, 0.55);
+    else { const f = 1500 + r() * 900; V([[0, f], [0.25, f * 1.7], [0.5, f * 1.1]], 0.055, 0, 0.55, 'sine', 0.02); for (let i = 0; i < 6; i++) this.blip(2600 + r() * 700, 0.012, 0.05 * a, 0.6 + i * 0.055 * (1 - i * 0.07)); }
+  }
 
   /** Belly on water (rush) or ground (grinding metal). */
   scrape(kind, k) { if (!this.ctx || !this._ok('scrape', 0.09)) return; const g = clamp(k, 0.15, 1.6); if (kind === 'water') this._burst({ f0: 900 + Math.random() * 700, f1: 420, q: 0.4, gain: 0.55 * g, atk: 0.03, dur: 0.34 }); else { this._burst({ f0: 500 + Math.random() * 500, f1: 260, q: 0.7, gain: 0.55 * g, atk: 0.02, dur: 0.24 }); this._burst({ f0: 2300 + Math.random() * 1500, f1: 1700, q: 7, gain: 0.35 * g, atk: 0.02, dur: 0.2 }); } if (k > 2) this._thump(110, 34, 0.9, 0.35); }

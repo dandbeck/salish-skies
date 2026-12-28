@@ -6,6 +6,7 @@ import { Mission } from './sim-mission.js';
 import { WEAPONS, ORDER, fullStores } from './sim-weapons.js';
 import { initSpace, autopilot, AUTO, AUTO_NAME, SPACE } from './sim-space.js';
 import { Ground } from './sim-ground.js';
+import { Sea, stepSwim, TOP, LEAP } from './sim-sea.js';
 
 const V3 = THREE.Vector3;
 export const BULLET_SPEED = 1050;
@@ -40,7 +41,7 @@ function makePlane() {
     // internals
     P: PARAMS.jet, ax: new Float64Array(9), stick: { p: 0, r: 0, y: 0 }, ai: makeAi(), accX: 0, accY: 0, accZ: 0,
     wx: 0, wy: 0, wr: 0, spool: 0, thrustMul: 1, gLimit: 9, gp: 0, gRoll: 0, gSl: 0, relP: 0, relR: 0, holdG: 0, holdR: 0, airT: 0,
-    groundY: 0, groundT: 0, gearMan: null, flapMan: null, gunAcc: 0, armor: 1, wreckT: 0, lastHit: -99, skillRef: SKILL.normal, mslT: 0, role: '', drone: false, slide: null, slideT: 0, restT: 0,
+    groundY: 0, groundT: 0, gearMan: null, flapMan: null, gunAcc: 0, armor: 1, wreckT: 0, lastHit: -99, skillRef: SKILL.normal, mslT: 0, role: '', drone: false, slide: null, slideT: 0, restT: 0, wet: false,
     wpn: 'ir', stores: null, hung: undefined, ripple: 0, ripT: 0, aim: new V3(), aimOk: false, // player weapons, see sim-weapons.js
   };
 }
@@ -59,7 +60,7 @@ export class Sim {
     this._cb = {}; this._ev = []; for (let i = 0; i < 16; i++) this._ev.push(new V3()); this._evI = 0;
     this._lp = new V3(); this._tick = 0; this._locked = false; this._inc = false; this._waveT = -1; this._manualT = 0; this._tokT = 0; this._opts = null; this._occl = false; this._occlT = 0;
     this.stats = { terrain: 0, shotDown: 0 }; this.ground = new Ground(this); this.kids = false; this._droneT = 0; this._calls = 0;
-    this.coop = null; this.player = this._free[0]; derive(this.player);
+    this.coop = null; this.sea = null; this.player = this._free[0]; derive(this.player);
   }
 
   on(type, cb) { (this._cb[type] || (this._cb[type] = [])).push(cb); return () => { const l = this._cb[type], i = l.indexOf(cb); if (i >= 0) l.splice(i, 1); }; }
@@ -85,6 +86,8 @@ export class Sim {
     if (o.mode === 'free' && this.player.pos.y < 15000) for (let i = 0; i < 4; i++) this._spawnCivil(i);
     if (o.mode === 'scramble') { this.mission = new Mission(this); this.mission.begin(); }
     if (this.coop) this.coop.begin(this);
+    this.sea = this.player.P.diver && this.world.sea ? new Sea(this, this.world.sea) : null;
+    if (this.sea && o.spawn?.wet) { const q = this.player; q.wet = true; q.pos.y = o.spawn.y; q.throttle = q.spool = 0.6; q.vel.multiplyScalar(0.25); derive(q); }
   }
 
   /** Put the player back in the air, keeping score and wave (dogfight) or restarting (other modes). */
@@ -160,7 +163,7 @@ export class Sim {
 
   _spawn(kind, team, name, s) {
     const p = this._free.pop() || makePlane(), P = PARAMS[kind], w = this.world;
-    p.id = planeId++; p.kind = kind; p.team = team; p.name = name; p.P = P; p.civil = false; p.hostile = team === 1; p.role = ''; p.drone = false; p.slide = null; p.remote = p.wing = false; p.nid = 0; p.stores = null; p.hung = undefined; p.aimOk = false; p.ripple = 0;
+    p.id = planeId++; p.kind = kind; p.team = team; p.name = name; p.P = P; p.civil = false; p.hostile = team === 1; p.role = ''; p.drone = false; p.slide = null; p.wet = false; p.remote = p.wing = false; p.nid = 0; p.stores = null; p.hung = undefined; p.aimOk = false; p.ripple = 0;
     const gy = w.heightAt(s.x || 0, s.z || 0), ground = !!s.onGround;
     p.pos.set(s.x || 0, ground ? gy + P.gearH : Math.max(s.y ?? 1500, gy + 150), s.z || 0);
     p.heading = s.heading || 0;
@@ -254,7 +257,7 @@ export class Sim {
       this._stepMissiles(H); this._stepFlares(H); this._stepBullets(H);
     }
     for (let j = this.planes.length - 1; j >= 0; j--) { const p = this.planes[j]; if (!this._human(p) && !p.alive && !p.wreck) this._remove(j); }
-    this._targeting(dt, c); this._collide(); this._rearm(dt); this._waves(dt); this._range(dt);
+    this._targeting(dt, c); this._collide(); this._rearm(dt); this._waves(dt); this._range(dt); if (this.sea) this.sea.update(dt);
     if (this.mission) this.mission.update(dt); if (this.coop) this.coop.post(dt);
   }
   _remove(j) {
@@ -273,6 +276,7 @@ export class Sim {
       c.missile = false;
       if (q.stores) this._shoot(q);
     }
+    if (q.P.diver) { if (c.fire && !this._smk && this.sea) this.sea.call(); this._smk = !!c.fire; }                          // sonar
     if (q.kind === 'tutor') { if (c.fire && !this._smk) q.smoke = !q.smoke; this._smk = !!c.fire; }           // display smoke on and off
     if (q.P.orbiter && c.weapon) { c.weapon = 0; this._autoNext(); }
     if (c.weapon) { const k = c.weapon; c.weapon = 0; if (q.stores) { const O = this.coop ? AIR : ORDER; this.selectWeapon(k === 'next' ? O[(O.indexOf(q.wpn) + 1) % O.length] : ORDER[k - 1]); } }
@@ -317,6 +321,7 @@ export class Sim {
     for (const p of this.planes) if (p.hostile && p.alive && !p.drone && p.pos.distanceToSquared(q.pos) < 4e8) return no('Enemy near: time back to normal');
     if (q.auto && q.auto !== 'off') return q.pos.y > 11000 ? 10 : q.auto === 'home' && q.agl > 2500 ? 4 : no(q.auto === 'home' ? 'Nearly home' : 'Climb first');
     if (q.heat > 0.05) return 4;
+    if (q.wet) return no('No speeding up time under water');
     if (q.agl < 250) return no('Too low to speed up time');
     if (q.gearDown && q.P.afterburner) return no('Gear is down');
     // five real seconds of clear air ahead
@@ -364,6 +369,7 @@ export class Sim {
       if (q.gearMan !== null && q.gearMan === auto) q.gearMan = null;
       if (q.speed > 210) q.gearMan = null;
       q.gearDown = q.gearMan === null ? auto : q.gearMan;
+      if (P.diver && this.sea && (q.wet || q.agl < 200 && this.world.isWater(q.pos.x, q.pos.z))) { q.gearDown = false; q.gearMan = null; }     // no wheels out over water
     }
     q.gear = clamp(q.gear + (q.gearDown ? h : -h) / 2.4, 0, 1);
     const fAuto = P.afterburner ? (q.onGround ? 0.5 : q.speed < 120 && (q.gearDown || q.speed < 85) ? (q.vel.y < 0 && q.gearDown ? 1 : 0.5) : 0) : 0;
@@ -372,14 +378,34 @@ export class Sim {
 
     if (q.onGround) {
       const cause = stepGround(q, h, this.world, pitch, roll, yaw, brake || (this.mission && this.mission.locked));
+      if (cause === 'water' && P.diver && this.sea) { q.onGround = false; q.pos.y = TOP; this._dive(q); return; }
       if (cause) { const V = Math.hypot(q.vel.x, q.vel.z); if (V < 125 && cause === 'water' || V < 45) this._belly(q, cause === 'water' ? 'water' : 'ground', 1); else this._crash(q, cause); return; }
       q.groundY = this.world.heightAt(q.pos.x, q.pos.z);
       if (q.speed > 8 && this.world.obstacleAt(q.pos.x, q.pos.z) > q.groundY + 4 + P.gearH) this._crash(q, 'building');
       return;
     }
+    if (q.wet) { this._swim(q, h, pitch, roll, yaw); return; }
     q.airT += h;
     stepPilot(q, h, pitch, roll, yaw);
     this._terrain(q, h, true);
+  }
+
+  /** Into the water at any speed and angle, and it simply swims on. */
+  _dive(q) { q.wet = true; q.gear = 0; q.gearMan = null; q.brake = 0; q.holdG = q.holdR = 0; this._emit('splash', q.pos, clamp(q.speed / 70, 0.7, 2.2), 'in'); this._hintT = this.time + 6; }
+  _swim(q, h, pitch, roll, yaw) {
+    const B = this.world.sea, x0 = q.pos.x, z0 = q.pos.z; stepSwim(q, h, pitch, roll, yaw, B);
+    if (B.bedAt(q.pos.x, q.pos.z) > TOP - 2) {             // too shallow to swim: slide along the beach, and off it
+      const e = 14, nx = B.bedAt(x0 - e, z0) - B.bedAt(x0 + e, z0), nz = B.bedAt(x0, z0 - e) - B.bedAt(x0, z0 + e), l = Math.hypot(nx, nz) || 1, v = q.vel, d = (v.x * nx + v.z * nz) / l, k = d < 6 ? 6 - d : 0;
+      v.x += nx / l * k; v.z += nz / l * k; q.pos.x = x0 + v.x * h; q.pos.z = z0 + v.z * h; const w = Math.atan2(nx, -nz) - q.heading, t = Math.atan2(Math.sin(w), Math.cos(w)); if (Math.abs(t) > 1.2) setHPR(q.quat, q.heading + Math.sign(t) * h * 1.1, q.pitch, q.roll); derive(q);
+    }
+    const n = B.push(q.pos, 1.9, this._pn || (this._pn = { x: 0, y: 0, z: 0 }));
+    if (n) { const v = q.vel, d = v.x * n.x + v.y * n.y + v.z * n.z; if (d < 0) { v.x -= n.x * d * 1.15; v.y -= n.y * d * 1.15; v.z -= n.z * d * 1.15; if (d < -7 && this.time > (this._bumpT || 0)) { this._bumpT = this.time + 0.5; this._emit('bump', q.pos, clamp(-d / 30, 0.2, 1)); } } derive(q); }
+    q.groundY = B.bedAt(q.pos.x, q.pos.z); q.agl = q.pos.y - q.groundY;
+    if (q.pos.y > TOP) {
+      const land = this.world.heightAt(q.pos.x, q.pos.z) >= 0.6;
+      if (q.speed > LEAP && q.pitch > 0.13 && !land) { if (q.pos.y > -0.2) { q.wet = false; q.airT = 0; q.relP = q.relR = 0; q.pos.y = Math.max(q.pos.y, 1.2); const v = q.vel, k = Math.max(1, 46 / q.speed); v.multiplyScalar(k); v.y = Math.max(v.y, 9); q.groundT = 0; q.agl = q.pos.y; derive(q); this._emit('splash', q.pos, clamp(q.speed / 50, 0.7, 1.6), 'out'); } }
+      else { q.pos.y = TOP; if (q.vel.y > 0) q.vel.y = 0; if (q.pitch > 0) setHPR(q.quat, q.heading, q.pitch * Math.exp(-h * 5), q.roll); derive(q); if (pitch > 0.3 && this.time > (this._hintT || 0)) { this._hintT = this.time + 9; this._emit('message', 'Go faster, then pull up to leap out'); } }
+    }
   }
 
   /** Kids' mode: the stick only suggests. Banks gently, levels itself, keeps a safe height and an easy speed. */
@@ -408,7 +434,7 @@ export class Sim {
     }
     const legs = p.gear > 0.3 ? P.gearH : P.bellyH;
     if (p.agl > legs) return;
-    if (this.world.isWater(p.pos.x, p.pos.z) && p.groundY < 0.8) { if (pilot && !this.kids && this._canBelly(p, -p.vel.y)) this._belly(p, 'water', -p.vel.y); else this._crash(p, 'water'); return; }
+    if (this.world.isWater(p.pos.x, p.pos.z) && p.groundY < 0.8) { if (pilot && p.P.diver && this.sea) { this._dive(p); return; } if (pilot && !this.kids && this._canBelly(p, -p.vel.y)) this._belly(p, 'water', -p.vel.y); else this._crash(p, 'water'); return; }
     if (!pilot) { this._crash(p, 'terrain'); return; }
     const V = Math.max(1, Math.hypot(p.vel.x, p.vel.z)), fx = p.vel.x / V, fz = p.vel.z / V, d = 6;
     const sF = (this.world.heightAt(p.pos.x + fx * d, p.pos.z + fz * d) - this.world.heightAt(p.pos.x - fx * d, p.pos.z - fz * d)) / (2 * d);

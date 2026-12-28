@@ -5,6 +5,7 @@ import { COMMON, SEA } from './shaders.js';
 export const ORIGIN_E = 511920, ORIGIN_N = 5426920, WORLD = 163840, HALF = 81920;
 const DATA = new URL('../data/', import.meta.url).href;
 import { Local, LOC_VS, LOC_FS, FINE } from './local.js';
+import { Seabed } from './seabed.js';
 const G = 64, MAXL = 7;
 
 /* ---------- decode worker ---------- */
@@ -294,6 +295,7 @@ export class World {
     this.r = renderer; this.u = shared; this.q = q; this.scene = new THREE.Scene(); this.scene.matrixWorldAutoUpdate = true;
     this.quads = new Map(); this.uploads = []; this.inflight = 0; this.want = []; this.frame = 0; this.leaves = []; this.pool = []; this.cells = new Map(); this.stats = {}; this.ready = 0;
     this.frustum = new THREE.Frustum(); this.box = new THREE.Box3(); this.m4 = new THREE.Matrix4(); this.local = new Local(this);
+    this.sea = new Seabed(this, async p => (await where)?.has(p) ? gunzip(await get(p)) : null);   // loads nothing until a Puffin flies
   }
   async init(onProgress) {
     const [idx, geoj, wb, rb, over] = await Promise.all([get('index.json', 'json'), get('geo.json', 'json'), get('world.bin'), get('root.bin'), loadImg('img/root.webp')]);

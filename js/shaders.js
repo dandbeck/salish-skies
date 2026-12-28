@@ -322,7 +322,7 @@ precision highp float; varying vec2 vUv; uniform sampler2D uT,uB; uniform vec2 u
 void main(){ vec3 c=vec3(0.); for(int x=-1;x<2;x++)for(int y=-1;y<2;y++){ float w=(x==0?2.:1.)*(y==0?2.:1.)/16.; c+=texture2D(uT,vUv+vec2(x,y)*uPx).rgb*w; } gl_FragColor=vec4(texture2D(uB,vUv).rgb+c*uK,1.); }`;
 
 export const FINAL = /* glsl */`
-precision highp float; varying vec2 vUv; uniform sampler2D uT,uBloom,uDepth,uCl,uCk; uniform vec2 uPx,uSunUV; uniform float uCkOn,uUp,uExp,uFX,uTime,uSunVis,uG,uAspect,uHit; uniform vec3 uSunCol;
+precision highp float; varying vec2 vUv; uniform sampler2D uT,uBloom,uDepth,uCl,uCk; uniform vec2 uPx,uSunUV; uniform float uCkOn,uUp,uExp,uFX,uTime,uSunVis,uG,uAspect,uHit,uWash; uniform vec3 uSunCol; uniform sampler2D uNoise;
 // AgX (Troy Sobotka), minimal fit by Benjamin Wrensch, with a punchier look
 vec3 agxC(vec3 x){ vec3 a=x*x,b=a*a; return 15.5*b*a-40.14*b*x+31.96*b-6.868*a*x+.4298*a+.1191*x-.00232; }
 vec3 tone(vec3 v){
@@ -364,6 +364,8 @@ void main(){
   vec2 q=uv-.5; c*=1.-dot(q,q)*.55;
   float vg=1.-dot(q,q)*.55; c=tone(c*uExp); if(ck.a>.002) c=c*(1.-ck.a)+tone((min(ck.rgb,vec3(60.))/ck.a+b*.006+gl*.30)*vg*uExp)*ck.a; // blended after tone mapping: clean edges against a bright sky
   c=mix(c,vec3(c.r*.6+.35,c.g*.3,c.b*.3),uHit*smoothstep(.25,.75,length(q)));
+  if(uWash>.003){ vec2 w=uv*vec2(uAspect,1.)+(texture2D(uNoise,uv*.9+uTime*.05).rb-.5)*.35; vec2 dn=vec2(uTime*.12,uTime*.75); float a=texture2D(uNoise,w*vec2(.42,.26)+dn*.6).r, b=texture2D(uNoise,w*vec2(1.3,.62)+dn).r, d=texture2D(uNoise,w*vec2(2.1,1.5)+dn*1.5).b, e=texture2D(uNoise,w*.9+dn*1.2).a;
+    float f=a*.55+b*.35+d*.22, m=smoothstep(0.,.20,f-(.86-uWash*.62)); c=mix(c,vec3(.74,.90,.95)*(.62+.5*b+.22*e*e),m*min(uWash*1.5,.95)); }   // white water sweeping past as you go through the surface
   float n=fract(sin(dot(gl_FragCoord.xy+uTime*61.,vec2(12.9898,78.233)))*43758.5453); c+=(n-.5)*uG;
   gl_FragColor=vec4(c,1.);
 }`;

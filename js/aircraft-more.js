@@ -55,6 +55,25 @@ const SPEC = {};
   };
 }
 
+{ // ------------------------------------------------------------------------------------------- Puffin, 8.6 x 8.8 m, flies and swims
+  const Z = 4.3; SPEC.puffin = {
+    Z, name: 'Puffin', len: 8.1, radius: 6, body: [[0, 0.03, -0.06, -0.14, -0.1, 2, 2], [0.12, 0.13, 0.08, -0.27, -0.1, 2, 2], [0.5, 0.3, 0.3, -0.46, -0.1, 2, 2], [1.0, 0.5, 0.46, -0.66, -0.12, 2, 2.1], [1.6, 0.74, 0.58, -0.84, -0.14, 2.1, 2.3], [2.4, 0.9, 0.66, -0.94, -0.14, 2.2, 2.4], [3.4, 0.92, 0.68, -0.96, -0.12, 2.2, 2.4], [4.6, 0.84, 0.66, -0.88, -0.08, 2.1, 2.2], [5.8, 0.62, 0.56, -0.64, 0, 2, 2], [7.0, 0.36, 0.42, -0.3, 0.08, 2, 2], [7.8, 0.16, 0.3, -0.02, 0.14, 2, 2], [8.1, 0.05, 0.22, 0.08, 0.15, 2, 2]],
+    canopy: [[1.28, 0.03, 0.5, 0.44, 0.44, 2, 2], [1.5, 0.36, 0.72, 0.36, 0.36, 2.1, 2], [1.95, 0.6, 1.1, 0.3, 0.3, 2.2, 2], [2.6, 0.7, 1.34, 0.3, 0.3, 2.2, 2], [3.3, 0.68, 1.3, 0.34, 0.34, 2.2, 2], [3.9, 0.5, 1.04, 0.44, 0.44, 2, 2], [4.5, 0.12, 0.74, 0.6, 0.6, 2, 2]], tint: ['#123038', 0.2], pilots: [[0, 0.86, 2.7]], suit: '#ff8a1e', helmet: '#f6c431',
+    wing: W(Z, [0.72, -0.12, 2.7], [4.3, 0.12, 4.15], 2.7, 1.3, 0.13, 0.11, { camber: 0.01 }), fin: W(Z, [0, 0.42, 5.7], [0, 1.95, 7.05], 2.0, 1.1, 0.09, 0.09, { n: [1, 0, 0] }), stab: W(Z, [0.1, 0.2, 6.55], [1.85, 0.34, 7.2], 1.35, 0.75, 0.09),
+    intake: [[2.9, 0.98, 0.52, -0.28, 0.12, 2, 2, 1.0], [3.4, 1.0, 0.56, -0.32, 0.12, 2, 2, 1.0], [5, 0.92, 0.52, -0.28, 0.12, 2, 2, 1.0], [6.6, 0.66, 0.42, -0.18, 0.12, 2, 2, 1.0], [7.3, 0.5, 0.36, -0.12, 0.12, 2, 2, 1.0]].map((r) => [r[0], r[1] * 0.42, r[2], r[3], r[4], r[5], r[6], r[7]]),
+    noz: [[1.0, 0.12, 7.35, 0.21, 0.36], [-1.0, 0.12, 7.35, 0.21, 0.36]], gear: { nose: [1.6, 0.21, 0.14], main: [1.15, -0.5, 4.3, 0.28, 0.17] }, lights: [[4.36, 0.12, 4.9], 8.0],
+    paint(A, S) { // black back, white front, and the beak
+      const p = (g, c, ...q) => { g.fillStyle = c; g.beginPath(); q.forEach((a) => g.lineTo(S(a[0]), a[1])); g.closePath(); g.fill(); }, K = '#17191d', V = '#f5f5f1', O = '#ff6a13', Y = '#ffc62e', B = '#2c4a63';
+      const beak = (g, y0, y1) => { g.fillStyle = O; g.fillRect(-20, y0, S(1.02) + 20, y1 - y0); g.fillStyle = Y; g.fillRect(S(0.60), y0, 0.10, y1 - y0); g.fillStyle = Y; g.fillRect(S(0.94), y0, 0.09, y1 - y0); g.fillStyle = B; g.fillRect(S(0.70), y0, 0.16, y1 - y0); };
+      A.in('t', (g) => { g.fillStyle = K; g.fillRect(-20, 0, 40, 9); g.fillStyle = V; g.fillRect(-20, 3.45, 40, 0.16); g.fillStyle = O; g.fillRect(-20, 3.61, 40, 5); g.fillStyle = V; g.fillRect(S(2.7), 0.52, 6, 0.96); g.fillStyle = O; g.fillRect(S(6.2), 0.5, 4, 1.4); g.fillRect(S(2.7), 0.52, 0.28, 0.96); beak(g, 0, 0.52); });
+      A.in('b', (g) => { g.fillStyle = V; g.fillRect(-20, 0, 40, 9); g.fillStyle = K; g.fillRect(-20, 1.6, 40, 1.9); g.fillStyle = O; g.fillRect(-20, 3.61, 40, 5); beak(g, 0, 0.9); });
+      A.in('s', (g) => { g.fillStyle = V; g.fillRect(-20, -3, 40, 8); p(g, K, [1.0, 5], [1.0, 0.44], [2.0, 0.42], [3.6, 0.02], [5.4, -0.16], [8.4, 0.02], [8.4, 5]); g.fillStyle = K; g.fillRect(S(5.4), 0.4, 6, 5); g.fillStyle = V; g.fillRect(S(5.4), 1.05, 6, 0.14); g.fillStyle = O; g.fillRect(S(5.4), 1.19, 6, 3); beak(g, -2, 2); // eye: the puffin's clown look
+        const e = (r, c) => { g.fillStyle = c; g.beginPath(); g.ellipse(S(1.42), 0.10, r, r, 0, 0, 7); g.fill(); }; p(g, B, [1.42, 0.38], [1.62, 0.06], [1.22, 0.06]); e(0.155, O); e(0.105, '#101114'); g.fillStyle = '#fff'; g.beginPath(); g.ellipse(S(1.385), 0.14, 0.032, 0.032, 0, 0, 7); g.fill(); });
+    }, decals(g) { g.fillStyle = '#ffffff'; g.font = '800 150px "Arial Narrow",Arial,sans-serif'; g.fillText('7', 110, 110, 160); leaf(g, 330, 105, 92, '#c3211f'); g.fillStyle = '#17191d'; g.font = '800 84px Arial,sans-serif'; g.fillText('PUFFIN', 256, 262, 480); g.fillStyle = '#ffffff'; g.fillText('PUFFIN', 256, 360, 480); },
+    marks: () => [['num', 'fin', 0.46, 0.5, 0.62], ['text', 'side', 0.9, -0.42, 3.4, 1.5]],
+  };
+}
+
 function build(kind, q) {
   const D = SPEC[kind], Z = D.Z, S = (s) => s - Z, lo = q === 'low', BB = spline(D.body), CN = spline(D.canopy), W1 = D.wing, F = D.fin, T = D.stab, gh = GEAR_HEIGHT[kind], N = D.gear.nose, G = D.gear.main, orb = kind === 'raven';
   const parts = makeParts({
@@ -92,7 +111,7 @@ function build(kind, q) {
   if (kind === 'tutor') b.flat('#f3f3ee', 0.4); strip(c0, c0 + 0.12); const bow = lerp(c0, c1, 0.34); strip(bow, bow + 0.07); strip(c1, D.canopy.at(-1)[0], 6);
   const gl = new Builder(null, parts); gl.flat('#ffffff').loft(CN, range(c0 + 0.05, c1, 10), lo ? 14 : 20, Z, { a0: 0, a1: PI });
   // markings
-  const d = new Builder(null, parts), R4 = { leaf: rc(6, 6, 198, 198), num: kind === 'tutor' ? rc(30, 20, 160, 180) : rc(220, 30, 270, 150), text: rc(10, 215, 492, 90), text2: rc(10, 315, 492, 90) }; d.flat('#ffffff', 0.5);
+  const d = new Builder(null, parts), R4 = { leaf: rc(6, 6, 198, 198), num: kind === 'tutor' || kind === 'puffin' ? rc(30, 20, 160, 180) : rc(220, 30, 270, 150), text: rc(10, 215, 492, 90), text2: rc(10, 315, 492, 90) }; d.flat('#ffffff', 0.5);
   for (const sd of [1, -1]) for (const m of D.marks(S)) { const r = R4[m[0]], as = r[3] / r[2]; if (m[1] === 'fin') { const p = wingPt(F, m[2], m[3]); b.decal(d, r, [(D.twin ? sd : 1) * p[0] + sd * 0.12, p[1], p[2]], [0, 0, -sd], [0, 1, 0], m[4], m[4] * as, { nx: 3, ny: 3, reach: 0.8 }); } else b.decal(d, r, [sd * m[2], m[3], S(m[4])], [0, 0, -sd], [0, 1, 0], m[5], m[5] * as, { nx: 5, ny: 3, reach: 1.6 }); }
   b.bakeAO((n) => /^(m\d|gear)/.test(n), lo ? 0.3 : 0.22);
   return { parts, geo: b.geometry(), mat: paintMaterial(A.textures(8)), decGeo: d.geometry(), decMat: decalMaterial(decalTexture(lo ? 256 : 512, (g) => { g.textAlign = 'center'; g.textBaseline = 'middle'; D.decals(g); })), glassGeo: gl.geometry(), glassMat: glassMaterial({ color: D.tint[0], opacity: D.tint[1], edge: 0.8 }) };
@@ -109,4 +128,4 @@ function make(kind, opts) {
   }, dispose() { plume.dispose(); rk?.dispose(); lights.dispose(); rig.dispose(); sh.release(); g.removeFromParent(); } };
   api.update(0, null, null); return api;
 }
-export const createTutor = (o) => make('tutor', o), createZoom = (o) => make('zoom', o), createRaven = (o) => make('raven', o);
+export const createPuffin = (o) => make('puffin', o), createTutor = (o) => make('tutor', o), createZoom = (o) => make('zoom', o), createRaven = (o) => make('raven', o);

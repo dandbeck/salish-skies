@@ -119,7 +119,7 @@ export class Fx {
   attach(sim) {
     this.sim = sim; const on = (k, f) => sim.on(k, f);
     on('explode', (p, s, k) => this.explode(p.x, p.y, p.z, s || 1, k)); on('impact', (p, k) => this.impact(p.x, p.y, p.z, k)); on('hit', (pl, p) => { if (!p) return; const v = pl && pl.vel; this.hit(p.x, p.y, p.z, v ? v.x : 0, v ? v.y : 0, v ? v.z : 0); });
-    on('touchdown', () => { const p = sim.player; if (!p) return; for (let i = 0; i < 12 * this.lod; i++) { const w = this._v.set(i & 1 ? 1.6 : -1.6, p.kind === 'cessna' ? -1.2 : -2, 2.4).applyQuaternion(p.quat).add(p.pos); this.puff(w.x, w.y, w.z, p.vel.x * 0.25 + rnd(2), 1 + random(), p.vel.z * 0.25 + rnd(2), 1.2 + random(), 0.4, 3.2, 0.7, 0.4, 1.6, 0.5); } });
+    on('splash', (p, s, k) => this.splash(p.x, p.z, s, k)); on('touchdown', () => { const p = sim.player; if (!p) return; for (let i = 0; i < 12 * this.lod; i++) { const w = this._v.set(i & 1 ? 1.6 : -1.6, p.kind === 'cessna' ? -1.2 : -2, 2.4).applyQuaternion(p.quat).add(p.pos); this.puff(w.x, w.y, w.z, p.vel.x * 0.25 + rnd(2), 1 + random(), p.vel.z * 0.25 + rnd(2), 1.2 + random(), 0.4, 3.2, 0.7, 0.4, 1.6, 0.5); } });
     on('missile', (m) => { const o = m.owner && m.owner.vel; for (let i = 0; i < 5; i++) this.puff(m.pos.x + rnd(0.6), m.pos.y + rnd(0.6), m.pos.z + rnd(0.6), (o ? o.x : 0) * 0.6 + rnd(4), rnd(3), (o ? o.z : 0) * 0.6 + rnd(4), 0.9, 0.6, 3, 0.8, 0.4, 2.5); });
     return this;
   }
@@ -134,6 +134,13 @@ export class Fx {
     if (this.imp > 14) return; this.imp++; const c = this.cam, far = (x - c.x) ** 2 + (z - c.z) ** 2 > 9e6;
     if (kind === 'water') for (let i = 0; i < (far ? 1 : 3); i++) { const j = this.p(SMOKE, x + rnd(0.3), y + 0.3, z + rnd(0.3), rnd(1.2), 9 + random() * 9, rnd(1.2), 0.9 + random() * 0.4, 0.35, 1.5, 0.85, 0.9, 0.93, 0.6); this.gr[j] = -16; this.dr[j] = 0.4; this.sv[j] = 0.09; }
     else { const j = this.p(SMOKE, x, y + 0.4, z, rnd(2), 5 + random() * 5, rnd(2), 1.1 + random(), 0.5, 3.2, 0.42, 0.36, 0.28, 0.5); this.dr[j] = 1.6; if (!far) this.fi[this.p(GLOW, x, y + 0.3, z, 0, 0, 0, 0.06, 1, 0.5, 18, 10, 3, 1)] = 0; }
+  }
+  /** Water thrown up by something going in or out: a ring of spray and a column, no fire. */
+  splash(x, z, s, kind) {
+    if ((x - this.cam.x) ** 2 + (z - this.cam.z) ** 2 > 2.5e7) return; const Q = this.lod, up = kind === 'out' ? 0.7 : 1; let k;
+    for (let i = 0; i < 16 * Q * min(s, 1.6); i++) { const a = random() * TAU, r = random() * 1.6 * s, w = (2 + random() * 6) * sqrt(s); k = this.p(SMOKE, x + cos(a) * r, 0.3, z + sin(a) * r, cos(a) * w, (4 + random() * 13) * sqrt(s) * up, sin(a) * w, 0.8 + random() * 0.8, 0.35 * s, 1.7 * s, 0.86, 0.91, 0.94, 0.30); this.gr[k] = -13; this.dr[k] = 0.5; this.sv[k] = 0.10; }
+    for (let i = 0; i < 14 * Q; i++) { const a = random() * TAU, v = (6 + random() * 9) * sqrt(s); k = this.p(SMOKE, x + cos(a) * s, 0.4, z + sin(a) * s, cos(a) * v, 0.6 + random(), sin(a) * v, 1.4 + random() * 1.2, 0.7 * s, 3.4 * s, 0.88, 0.92, 0.95, 0.16); this.dr[k] = 1.6; this.gr[k] = -0.6; }
+    for (let i = 0; i < 90 * Q; i++) { const a = random() * TAU, u = random(), o = (3 + random() * 13) * sqrt(s); this.mist(x + cos(a) * s * u, 0.5, z + sin(a) * s * u, cos(a) * o * u, (5 + random() * 17) * sqrt(s) * up * (1.2 - u * 0.6), sin(a) * o * u, 0.8 + random(), 0.10 + random() * 0.10, 0.25 + random() * 0.45, 2.4); }     // droplets
   }
   explode(x, y, z, s, kind) {
     const wet = kind === 'water', d = this._d.set(x, y, z).distanceTo(this.cam), Q = this.lod * clamp(1.5 - d / 16000, 0.35, 1), big = s >= 1, fire = wet ? 0.45 : 1; let i, k;

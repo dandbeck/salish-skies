@@ -45,7 +45,9 @@ const RAVEN = {
   ...JET, mass: 16000, S: 46, CLa: 3.0, aStall: 31 * DEG, aLim: 32 * DEG, aMin: -12 * DEG, CD0: 0.022, K: 0.15, hyper: 2.6, gMax: 6, gMin: -2.5, pMax: 140 * DEG, vStall: 62, vRot: 86, mil: 105000, afterburner: 205000,
   gearH: 2.0, bellyH: 1.0, space: true, orbiter: true, rocket: { above: 10000, time: 390, a0: 18, a1: 38 }, ammo: 0, missiles: 0, flares: 0, gunRate: 0,
 };
-export const PARAMS = { tutor: TUTOR, zoom: ZOOM, raven: RAVEN, jet: JET, bandit: { ...JET, flares: 12, missiles: 3 }, cessna: CESSNA, bear: BEAR };
+/** Puffin: a made-up little jet that also swims. In the air a forgiving trainer; under water see sim-sea.js. */
+const PUFFIN = { ...TUTOR, mass: 3200, S: 25, mil: 25000, afterburner: 25000, dive: 0.62, gMax: 6.5, vStall: 34, vRot: 42, gearH: 1.35, bellyH: 0.8, diver: true, radius: 6 };
+export const PARAMS = { puffin: PUFFIN, tutor: TUTOR, zoom: ZOOM, raven: RAVEN, jet: JET, bandit: { ...JET, flares: 12, missiles: 3 }, cessna: CESSNA, bear: BEAR };
 
 export const airDensity = (y) => y < 20000 ? 1.225 * Math.exp(-Math.max(0, y) / 9500) : 0.149229 * Math.exp((20000 - y) / 7000);
 export const soundSpeed = (y) => Math.max(295, 340.3 - 0.0041 * Math.max(0, y));

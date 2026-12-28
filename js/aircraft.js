@@ -3,9 +3,10 @@
 import * as THREE from 'three';
 
 /** Distance from aircraft origin down to the bottom of the (extended) wheels, metres. */
-export const GEAR_HEIGHT = { tutor: 1.25, zoom: 1.9, raven: 2.0, jet: 2.1, bandit: 2.35, cessna: 1.3, bear: 4.6 };
+export const GEAR_HEIGHT = { puffin: 1.35, tutor: 1.25, zoom: 1.9, raven: 2.0, jet: 2.1, bandit: 2.35, cessna: 1.3, bear: 4.6 };
 /** Useful body-frame attachment points (metres; nose = -Z). Lateral ones are for the right side. */
 export const MOUNTS = {
+  puffin: { tip: [4.3, 0.1, 1.2], engines: [[1.0, 0.12, 3.5], [-1.0, 0.12, 3.5]], gun: [0, 0, -4], lerx: [0.9, 0, -0.5], cockpit: [0, 0.86, -1.6] },
   tutor: { tip: [5.5, -0.2, -0.2], engines: [[0, 0.07, 4.8]], gun: [0, 0, -4], lerx: [0.8, 0, -0.5], cockpit: [-0.27, 0.72, -1.55] },
   zoom: { tip: [3.45, -0.25, 1.9], engines: [[0, 0.02, 7.5]], gun: [-0.5, -0.1, -4], lerx: [0.7, 0.1, -0.2], cockpit: [0, 0.94, -3.55] },
   raven: { tip: [5.6, -0.42, 4.6], engines: [[0.95, -0.12, 7.2], [-0.95, -0.12, 7.2]], gun: [0, 0, -6], lerx: [1.6, -0.4, -2.0], cockpit: [0, 1.28, -6.3] },

@@ -4,7 +4,7 @@
 import { WEAPONS } from './sim-weapons.js';
 import * as THREE from 'three';
 import { MOUNTS, kit, createJet, createCessna } from './aircraft.js';
-import { createTutor, createZoom, createRaven } from './aircraft-more.js';
+import { createPuffin, createTutor, createZoom, createRaven } from './aircraft-more.js';
 
 const { Builder, Rig, spline, range, clamp, lerp, smooth, damp, num, makeParts, paintMaterial, skinned, mkCanvas, srgb, emScale } = kit;
 const { min, max, abs, sin, cos, PI, sqrt, hypot, atan2 } = Math, TAU = PI * 2;
@@ -177,7 +177,7 @@ function drawJet(L, p, sim, env, st) {
   const P = p.P || {}, page = P.ammo === 0;
   if (page) L.cell(0, 0, 0.5, 0.5, 256, 256, (g) => {     // nothing to shoot with: engine and flight data instead
     ddi(g, ['ENG', '', P.space ? 'RKT' : '', '', ''], ['MENU', '', 'BIT', '', 'DATA'], ['', '', '', '', ''], ['', '', '', '', '']); const bar = (y, n, k, t, c = G) => { txt(g, n, 30, y, 17, DIM, 'left'); txt(g, t, 226, y, 18, HI, 'right'); g.strokeStyle = DIM; g.lineWidth = 1.6; g.strokeRect(30, y + 11, 196, 8); g.fillStyle = c; g.fillRect(31.5, y + 12.5, 193 * clamp(k), 5); };
-    bar(40, 'JET', p.pos && p.pos.y > 30000 ? 0 : 0.25 + 0.75 * thr, p.pos && p.pos.y > 30000 ? 'NO AIR' : `${Math.round(thr * 100)}%`); if (!P.space) { bar(84, 'RPM', rpm, `${Math.round(62 + rpm * 38)}%`); txt(g, p.smoke ? 'SMOKE ON' : 'SMOKE OFF', 128, 150, 26, p.smoke ? HI : DIM); return; }
+    bar(40, 'JET', p.pos && p.pos.y > 30000 ? 0 : 0.25 + 0.75 * thr, p.pos && p.pos.y > 30000 ? 'NO AIR' : `${Math.round(thr * 100)}%`); if (!P.space) { bar(84, 'RPM', rpm, `${Math.round(62 + rpm * 38)}%`); P.diver ? txt(g, p.wet ? 'SWIMMING' : 'DIVE READY', 128, 150, 26, HI) : txt(g, p.smoke ? 'SMOKE ON' : 'SMOKE OFF', 128, 150, 26, p.smoke ? HI : DIM); return; }
     bar(82, 'ROCKET', num(p.burn), num(p.burn) > 0.05 ? 'LIT' : 'OFF', HI); bar(124, 'FUEL', num(p.fuel), `${Math.round(num(p.fuel) * 100)}%`, num(p.fuel) < 0.15 ? RD : G); bar(166, 'HEAT', num(p.heat), `${Math.round(num(p.heat) * 100)}%`, num(p.heat) > 0.6 ? RD : G);
     const o = p.orb || {}, K = (m) => m === Infinity ? 'ESC' : m < 0 ? 'EARTH' : Math.round(m / 1000); if (num(o.circ)) { txt(g, `HI ${K(o.ap)}`, 30, 212, 18, HI, 'left'); txt(g, `LO ${K(o.pe)}`, 226, 212, 18, HI, 'right'); }
   });
@@ -311,7 +311,7 @@ ${lo ? '' : `if ( gFine > .01 ) { vec3 s = mix( vec3( 760. ), vec3( 90., 900., 9
 #endif
 { float d = smoothstep( -.85, -.05, vQ.y ); reflectedLight.indirectDiffuse *= mix( .22, 1., d ); reflectedLight.indirectSpecular *= mix( .15, 1., d ); reflectedLight.directDiffuse *= mix( .35, 1., d ); reflectedLight.directSpecular *= mix( .25, 1., d ); }`);
 }
-const OWN = { tutor: createTutor, zoom: createZoom, raven: createRaven };
+const OWN = { puffin: createPuffin, tutor: createTutor, zoom: createZoom, raven: createRaven };
 /** createCockpit(kind, {quality}) -> {object, update(dt, plane, {canopy, sim, env}), setLook(yaw, pitch), eye, dispose()} */
 export function createCockpit(kind, { quality = 'high' } = {}) {
   const jet = kind !== 'cessna', lo = quality === 'low', eye0 = jet ? JEYE : CEYE, object = new THREE.Group(), pit = new THREE.Group(), sz = lo ? 768 : quality === 'med' ? 1024 : 1536, ART = lo ? 1024 : 2048; pit.position.set(...eye0); object.add(pit); object.name = 'cockpit';

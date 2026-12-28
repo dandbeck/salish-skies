@@ -22,6 +22,7 @@ const WEAPONS = { missile: 1, flare: 1, cycleTarget: 1, weapon: 1 };
 
 const svg = (d, extra = '') => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/>${extra}</svg>`;
 const TRUCK = svg('M2 11l2-4h7l2.500 4H21l1 2v2H2zM11 7v4', '<circle cx="7" cy="17" r="3.4"/><circle cx="17" cy="17" r="3.4"/>');
+const SONAR = svg('M7 12a5 5 0 0 1 5-5M3.500 12A8.500 8.500 0 0 1 12 3.500M17 12a5 5 0 0 1-5 5M20.500 12a8.500 8.500 0 0 1-8.500 8.500', '<circle cx="12" cy="12" r="1.8" fill="currentColor"/>');
 const SMOKE = svg('M3 17c2-3 4 1 6-1s-1-5 2-6 3 2 5 0 0-5 4-5M8 20c3-2 5 0 7-2s1-4 5-5');
 const ICON = {
   weapon: svg('M4 9h13l-3-3M20 15H7l3 3'),
@@ -149,14 +150,14 @@ export class Input {
 
   /** Kids' mode: one big truck button and the stick. */
   setKids(b) { this.kids = !!b; this.layer.classList.toggle('kids', this.kids); this._fireIcon(); }
-  _fireIcon() { this._btn.fire.querySelector('svg').outerHTML = this.kids ? TRUCK : this.smoke ? SMOKE : ICON.fire; }
+  _fireIcon() { this._btn.fire.querySelector('svg').outerHTML = this.kids ? TRUCK : this.sonar ? SONAR : this.smoke ? SMOKE : ICON.fire; }
 
   setAircraft(kind) {
     this.kind = kind || 'jet';
-    this.armed = this.kind !== 'cessna' && this.kind !== 'tutor' && this.kind !== 'raven';
-    this.burner = this.kind !== 'cessna' && this.kind !== 'tutor'; this.auto = this.kind === 'raven'; this.smoke = this.kind === 'tutor';
+    this.armed = !['cessna', 'tutor', 'raven', 'puffin'].includes(this.kind);
+    this.burner = !['cessna', 'tutor', 'puffin'].includes(this.kind); this.auto = this.kind === 'raven'; this.sonar = this.kind === 'puffin'; this.smoke = this.kind === 'tutor' || this.sonar;
     for (const [c, on] of [['ga', !this.burner], ['smk', this.smoke], ['rv', this.auto]]) this.layer.classList.toggle(c, on);
-    this._fireIcon(); this._shown.wpn = ''; this._btn.weapon.lastChild.textContent = this.auto ? 'AUTO' : ''; this._btn.fire.lastChild.textContent = this.smoke ? 'SMOKE' : '';
+    this._fireIcon(); this._shown.wpn = ''; this._btn.weapon.lastChild.textContent = this.auto ? 'AUTO' : ''; this._btn.fire.lastChild.textContent = this.sonar ? 'SONAR' : this.smoke ? 'SMOKE' : '';
     this.releaseAll();
   }
 
@@ -541,7 +542,7 @@ export class Input {
     if (!pl) return;
     const lk = sim.lock >= 1, wx = sim.warp || 1; if (d.warp !== wx) { d.warp = wx; this._btn.time.lastChild.textContent = '×' + wx; this._btn.time.classList.toggle('lk', wx > 1); }
     if (d.lk !== lk) { d.lk = lk; this._btn.missile.classList.toggle('lk', lk); }
-    this._count('missile', pl.missiles); if (this.armed && pl.wpn && d.wpn !== pl.wpn) { d.wpn = pl.wpn; this._btn.weapon.lastChild.textContent = { ir: '9M', radar: '120', agm: '65', rkt: 'RKT', truck: 'TRK' }[pl.wpn]; } this._count('flare', pl.flares); if (this.armed) this._count('fire', pl.ammo); else if (this.smoke && d.smk !== pl.smoke) { d.smk = pl.smoke; this._btn.fire.classList.toggle('lk', !!pl.smoke); this._btn.fire.classList.remove('off'); }
+    this._count('missile', pl.missiles); if (this.armed && pl.wpn && d.wpn !== pl.wpn) { d.wpn = pl.wpn; this._btn.weapon.lastChild.textContent = { ir: '9M', radar: '120', agm: '65', rkt: 'RKT', truck: 'TRK' }[pl.wpn]; } this._count('flare', pl.flares); if (this.armed) this._count('fire', pl.ammo); else if (this.smoke && !this.sonar && d.smk !== pl.smoke) { d.smk = pl.smoke; this._btn.fire.classList.toggle('lk', !!pl.smoke); this._btn.fire.classList.remove('off'); }
     const fl = Math.round((pl.flaps || 0) * 100);
     if (d.flaps !== fl) { d.flaps = fl; this._btn.flaps.lastChild.textContent = fl + '%'; }
     const gd = pl.gear > 0.5;

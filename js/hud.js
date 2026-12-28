@@ -3,6 +3,7 @@
 import { WEAPONS, ORDER } from './sim-weapons.js';
 import { HornetHud } from './hud-hornet.js';
 import { SpaceHud, advice } from './hud-space.js';
+import { SeaHud, seaTip } from './hud-sea.js';
 
 const KT = 1.94384, FT = 3.28084, NM = 1852, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const BULLET = 1050;
@@ -19,6 +20,8 @@ for (let i = 0; i < 36; i++) if (!CARD[i]) CARD[i] = String(i * 10);
 const PRE_ID = { canopy: 1, takeoff: 1, vector: 1 };
 const RADAR_STEPS = [3000, 6000, 12000, 25000, 50000];
 const MAXLAB = 6, BANK = [-60, -30, -20, -10, 0, 10, 20, 30, 60];
+
+const p_ = (sim) => sim.player && sim.player.wet;
 
 export class Hud {
   constructor(canvas) {
@@ -153,7 +156,8 @@ export class Hud {
     this._layout(touch, ck);
     const L = this.L, col = ga ? WHITE : GREEN;
     const alive = p.alive !== false, soft = ga || !!p.P && !p.P.ammo, sp = alive && p.P && p.P.space ? (this._space ||= new SpaceHud(this)) : null, deep = sp && (p.far || p.pos.y > 60000);
-    this._tip = sp ? advice(sim, p, { auto: touch ? 'AUTO' : input && input.weaponKeys ? input.weaponKeys[1] : 'Z' }) : '';
+    this._tip = sp ? advice(sim, p, { auto: touch ? 'AUTO' : input && input.weaponKeys ? input.weaponKeys[1] : 'Z' }) : alive && p.P && p.P.diver ? seaTip(sim, p, touch) : '';
+    if (p.wet) { (this._sea ||= new SeaHud(this)).draw(sim, p, dt, touch); if (!touch || !L.port) this._heading(p, sim, '#d6fbff', false, false); this._comms(sim, dt); const m = input && input.mouseStick; if (m && m.active) this._stick(m); return; }
 
     // Nose direction in world space from the quaternion
     const q = p.quat, fx = -2 * (q.x * q.z + q.w * q.y), fy = -2 * (q.y * q.z - q.w * q.x), fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
@@ -559,6 +563,7 @@ export class Hud {
     if (!p.onGround && p.gear < 0.5 || ga && !p.onGround) {
       if (vy < -3 && agl / -vy < (ga ? 3 : 4.5) && (!ga || vy < -6)) pull = true;
       else if (W && W.heightAt && p.speed > 60) { const t = 4, X = p.pos.x + p.vel.x * t, Z = p.pos.z + p.vel.z * t; if (W.heightAt(X, Z) > p.pos.y + vy * t + 5) pull = true; }
+      if (pull && p.P && p.P.diver && W.isWater && W.isWater(p.pos.x + p.vel.x * 2.5, p.pos.z + p.vel.z * 2.5)) pull = false;   // the Puffin is allowed to
     }
     this.pull = pull; if (pull && fast) this._text('PULL UP', cx, y, L.f3 * 1.2, RED, 'center'); if (pull) y += L.f3 * 1.4;
     if (p.stall > 0.5 && !p.onGround) { if (fast) this._text('STALL', cx, y, L.f3 * 1.1, AMBER, 'center'); y += L.f3 * 1.3; }
@@ -574,7 +579,7 @@ export class Hud {
   _comms(sim, dt) {
     const c = this.ctx, L = this.L, S = this.safe, touch = L.touch, pit = L.cockpit && !L.port, aside = pit && touch, cx = this.w * (aside ? 0.27 : 0.5), px = Math.max(13, 15 * L.u), lh = px * 1.35;
     const m = this._msg; let y = pit ? S.t + 24 : L.tapeY + 34 * Math.max(0.85, L.u);
-    if (touch && L.port) y = Math.max(y, L.ry + L.rr + 34, this._tip && this._space ? this._space.bottom + L.f2 + 8 : 0);
+    if (touch && L.port) y = Math.max(y, L.ry + L.rr + 34, this._tip && this._space ? this._space.bottom + L.f2 + 8 : 0, p_(sim) ? L.ry + L.rr + 118 : 0);
     // objective
     const ob = (sim.mission && !sim.mission.result && sim.mission.objective) || this._tip || '', O = this._obj;
     if (O.text !== ob) { O.text = ob; O.t = 0; O.w = ob ? this._wrap(ob, touch ? (L.port ? this.w * 0.6 : this.w * (aside ? 0.24 : 0.36)) : this._tip ? Math.min(560, this.w - 2 * (214 * L.u + 50)) : 560, L.f2, O.lines) : 0; }
