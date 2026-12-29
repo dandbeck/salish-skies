@@ -41,7 +41,7 @@ function makePlane() {
     // internals
     P: PARAMS.jet, ax: new Float64Array(9), stick: { p: 0, r: 0, y: 0 }, ai: makeAi(), accX: 0, accY: 0, accZ: 0,
     wx: 0, wy: 0, wr: 0, spool: 0, thrustMul: 1, gLimit: 9, gp: 0, gRoll: 0, gSl: 0, relP: 0, relR: 0, holdG: 0, holdR: 0, airT: 0,
-    groundY: 0, groundT: 0, gearMan: null, flapMan: null, gunAcc: 0, armor: 1, wreckT: 0, lastHit: -99, skillRef: SKILL.normal, mslT: 0, role: '', drone: false, slide: null, slideT: 0, restT: 0, wet: false,
+    groundY: 0, groundT: 0, gearMan: null, flapMan: null, gunAcc: 0, armor: 1, wreckT: 0, lastHit: -99, skillRef: SKILL.normal, mslT: 0, role: '', drone: false, slide: null, slideT: 0, restT: 0, wet: false, skim: 0, medT: -9, inV: 0, inA: 0,
     wpn: 'ir', stores: null, hung: undefined, ripple: 0, ripT: 0, aim: new V3(), aimOk: false, // player weapons, see sim-weapons.js
   };
 }
@@ -163,7 +163,7 @@ export class Sim {
 
   _spawn(kind, team, name, s) {
     const p = this._free.pop() || makePlane(), P = PARAMS[kind], w = this.world;
-    p.id = planeId++; p.kind = kind; p.team = team; p.name = name; p.P = P; p.civil = false; p.hostile = team === 1; p.role = ''; p.drone = false; p.slide = null; p.wet = false; p.remote = p.wing = false; p.nid = 0; p.stores = null; p.hung = undefined; p.aimOk = false; p.ripple = 0;
+    p.id = planeId++; p.kind = kind; p.team = team; p.name = name; p.P = P; p.civil = false; p.hostile = team === 1; p.role = ''; p.drone = false; p.slide = null; p.wet = false; p.skim = 0; p.medT = -9; p.remote = p.wing = false; p.nid = 0; p.stores = null; p.hung = undefined; p.aimOk = false; p.ripple = 0;
     const gy = w.heightAt(s.x || 0, s.z || 0), ground = !!s.onGround;
     p.pos.set(s.x || 0, ground ? gy + P.gearH : Math.max(s.y ?? 1500, gy + 150), s.z || 0);
     p.heading = s.heading || 0;
@@ -378,20 +378,35 @@ export class Sim {
 
     if (q.onGround) {
       const cause = stepGround(q, h, this.world, pitch, roll, yaw, brake || (this.mission && this.mission.locked));
-      if (cause === 'water' && P.diver && this.sea) { q.onGround = false; q.pos.y = TOP; this._dive(q); return; }
+      if (cause === 'water' && P.diver && this.sea) { q.onGround = false; q.pos.y = TOP; q.inV = q.speed; q.inA = 0; this._dive(q); return; }
       if (cause) { const V = Math.hypot(q.vel.x, q.vel.z); if (V < 125 && cause === 'water' || V < 45) this._belly(q, cause === 'water' ? 'water' : 'ground', 1); else this._crash(q, cause); return; }
       q.groundY = this.world.heightAt(q.pos.x, q.pos.z);
       if (q.speed > 8 && this.world.obstacleAt(q.pos.x, q.pos.z) > q.groundY + 4 + P.gearH) this._crash(q, 'building');
       return;
     }
     if (q.wet) { this._swim(q, h, pitch, roll, yaw); return; }
+    if (q.skim) { this._skim(q, h, pitch, roll); return; }
     q.airT += h;
     stepPilot(q, h, pitch, roll, yaw);
     this._terrain(q, h, true);
   }
 
   /** Into the water at any speed and angle, and it simply swims on. */
-  _dive(q) { q.wet = true; q.gear = 0; q.gearMan = null; q.brake = 0; q.holdG = q.holdR = 0; this._emit('splash', q.pos, clamp(q.speed / 70, 0.7, 2.2), 'in'); this._hintT = this.time + 6; }
+  /** First contact. Steep or slow: straight in. Flat and fast: it ploughs along the surface, throwing water, until it is slow enough to sink. */
+  _touchSea(q) {
+    const V = q.speed, a = Math.asin(clamp(-q.vel.y / Math.max(V, 1), -1, 1)); q.inV = V; q.inA = a; if (a > 0.32 || V < 48 || Math.abs(q.roll) > 1) { this._dive(q); return; }
+    q.skim = 1e-3; q.skV = q.vel.y * 0.25; q.sink = 0; q.gear = 0; q.gearDown = false; q.brake = 0; this._emit('skim', q, V);
+  }
+  _skim(q, h, pitch, roll) {
+    q.skim += h; const W = this.world; q.ab = 0; q.spool += (q.throttle - q.spool) * Math.min(1, h * 2); q.stall = 0; q.airT += h;
+    let V = Math.hypot(q.vel.x, q.vel.z); V = Math.max(20, V - (7 + 0.0021 * V * V) * h);                       // planing drag grows with the square of speed
+    if (pitch > 0.4 && V > 44 && q.skim > 0.2 && !q.sink) { q.skim = 0; q.vel.y = 7; q.pos.y = 1.3; q.groundT = 0; q.agl = 1.3; derive(q); this._emit('skimEnd', q, true); return; }     // pull up: it skips off again
+    if (!q.sink && (pitch < -0.3 || V < 50 || q.skim > 1.25)) q.sink = 1e-3; if (q.sink) q.sink += h;
+    const s = clamp(q.sink / 0.42, 0, 1), rest = (0.42 + Math.sin(q.skim * 11) * 0.16 * clamp(V / 90, 0, 1)) * (1 - s) - 1.15 * s * s; q.skV += ((rest - q.pos.y) * 70 - q.skV * 11) * h; q.pos.y += q.skV * h;
+    const hd = q.heading + roll * 0.4 * h, k = 1 - Math.exp(-h * 5), pt = q.pitch + (0.075 * (1 - s) - 0.30 * s - q.pitch) * k; q.vel.set(Math.sin(hd) * V, q.skV, -Math.cos(hd) * V); q.pos.x += q.vel.x * h; q.pos.z += q.vel.z * h; setHPR(q.quat, hd, pt, q.roll + (roll * 0.18 - q.roll) * k); derive(q);
+    q.surf.ail = roll; q.groundY = 0; q.agl = Math.max(0, q.pos.y); q.g += (1 - q.g) * k; q.aoa = q.slip = 0; if (s >= 1 || !W.isWater(q.pos.x + q.vel.x * 0.3, q.pos.z + q.vel.z * 0.3)) { this._emit('skimEnd', q, false); q.inV = V; q.inA = 0.3; this._dive(q); }
+  }
+  _dive(q) { q.wet = true; q.skim = 0; q.medT = this.time; q.gear = 0; q.gearMan = null; q.brake = 0; q.holdG = q.holdR = 0; this._emit('splash', q.pos, clamp(q.speed / 70, 0.7, 2.2), 'in'); this._hintT = this.time + 6; }
   _swim(q, h, pitch, roll, yaw) {
     const B = this.world.sea, x0 = q.pos.x, z0 = q.pos.z; stepSwim(q, h, pitch, roll, yaw, B);
     if (B.bedAt(q.pos.x, q.pos.z) > TOP - 2) {             // too shallow to swim: slide along the beach, and off it
@@ -403,7 +418,7 @@ export class Sim {
     q.groundY = B.bedAt(q.pos.x, q.pos.z); q.agl = q.pos.y - q.groundY;
     if (q.pos.y > TOP) {
       const land = this.world.heightAt(q.pos.x, q.pos.z) >= 0.6;
-      if (q.speed > LEAP && q.pitch > 0.13 && !land) { if (q.pos.y > -0.2) { q.wet = false; q.airT = 0; q.relP = q.relR = 0; q.pos.y = Math.max(q.pos.y, 1.2); const v = q.vel, k = Math.max(1, 46 / q.speed); v.multiplyScalar(k); v.y = Math.max(v.y, 9); q.groundT = 0; q.agl = q.pos.y; derive(q); this._emit('splash', q.pos, clamp(q.speed / 50, 0.7, 1.6), 'out'); } }
+      if (q.speed > LEAP && q.pitch > 0.13 && !land) { if (q.pos.y > -0.2) { q.wet = false; q.medT = this.time; q.airT = 0; q.relP = q.relR = 0; q.pos.y = Math.max(q.pos.y, 1.2); const v = q.vel, k = Math.max(1, 46 / q.speed); v.multiplyScalar(k); v.y = Math.max(v.y, 9); q.groundT = 0; q.agl = q.pos.y; derive(q); this._emit('splash', q.pos, clamp(q.speed / 50, 0.7, 1.6), 'out'); } }
       else { q.pos.y = TOP; if (q.vel.y > 0) q.vel.y = 0; if (q.pitch > 0) setHPR(q.quat, q.heading, q.pitch * Math.exp(-h * 5), q.roll); derive(q); if (pitch > 0.3 && this.time > (this._hintT || 0)) { this._hintT = this.time + 9; this._emit('message', 'Go faster, then pull up to leap out'); } }
     }
   }
@@ -434,7 +449,7 @@ export class Sim {
     }
     const legs = p.gear > 0.3 ? P.gearH : P.bellyH;
     if (p.agl > legs) return;
-    if (this.world.isWater(p.pos.x, p.pos.z) && p.groundY < 0.8) { if (pilot && p.P.diver && this.sea) { this._dive(p); return; } if (pilot && !this.kids && this._canBelly(p, -p.vel.y)) this._belly(p, 'water', -p.vel.y); else this._crash(p, 'water'); return; }
+    if (this.world.isWater(p.pos.x, p.pos.z) && p.groundY < 0.8) { if (pilot && p.P.diver && this.sea) { this._touchSea(p); return; } if (pilot && !this.kids && this._canBelly(p, -p.vel.y)) this._belly(p, 'water', -p.vel.y); else this._crash(p, 'water'); return; }
     if (!pilot) { this._crash(p, 'terrain'); return; }
     const V = Math.max(1, Math.hypot(p.vel.x, p.vel.z)), fx = p.vel.x / V, fz = p.vel.z / V, d = 6;
     const sF = (this.world.heightAt(p.pos.x + fx * d, p.pos.z + fz * d) - this.world.heightAt(p.pos.x - fx * d, p.pos.z - fz * d)) / (2 * d);

@@ -2,6 +2,7 @@
 // The engine draws `scene` instead of the world while the camera is submerged. `life` (the animals) is drawn above water too, so whales can leap.
 import * as THREE from 'three';
 import { COMMON, SEA } from './shaders.js';
+import { RIPPLE } from './splash.js';
 import { vn, rnd } from './seabed.js';
 import { KINDS } from './sim-sea.js';
 import { animalShape, fishShape, GROW } from './sealife.js';
@@ -127,11 +128,13 @@ void main(){ vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n; float y=vB.x; float
 const S_VS = VCOM + `varying vec3 vRel; void main(){ vec3 p=(modelMatrix*vec4(position,1.)).xyz; vRel=p-uCam; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
 const S_FS = COMMON + /* glsl */`uniform sampler2D uWave; uniform float uWind,uSkyX; uniform vec3 uSeaSun,uSeaW; varying vec3 vRel;
 ${SEA}
-void main(){ float d=length(vRel); vec3 I=vRel/d; vec2 p=vRel.xz+uCam.xz, wr=seaWarp(p); vec2 w=sea(p,wr,d,1.5).xy; vec3 n=normalize(vec3(w.x,-1.,w.y)); float c=-dot(I,n); vec3 T=refract(I,n,1.333);
+${RIPPLE}
+void main(){ float d=length(vRel); vec3 I=vRel/d; vec2 p=vRel.xz+uCam.xz, wr=seaWarp(p); vec3 rp=ripple(p); vec2 w=sea(p,wr,d,1.5).xy+rp.xy; vec3 n=normalize(vec3(w.x,-1.,w.y)); float c=-dot(I,n); vec3 T=refract(I,n,1.333);
   float k=1.-1.333*1.333*(1.-c*c), Fr=k<=0.?1.:mix(.02,1.,pow(1.-sqrt(k),3.));            // past 48.6 degrees the surface is a mirror
   vec3 s=vec3(0.); if(k>0.){ s=min(sky(normalize(vec3(T.x,max(T.y,.02),T.z))),vec3(8.))*uSkyX*1.25; float mu=max(dot(T,uSunDir),0.); s+=uSunE*uSkyX*(pow(mu,300.)*9.+pow(mu,22.)*.35); }
   vec3 R=reflect(I,n); vec3 m=uSeaW*(.55+1.3*sat(R.y+1.))*vec3(.9,1.,1.05); float sp=texture(uNoise,p/7.+uTime*.02).g*texture(uNoise,p/11.-uTime*.017).g; m+=uSeaW*smoothstep(.30,.62,sp)*2.2*exp(-d/60.);
-  gl_FragColor=vec4(mix(s,m,Fr),1.); }`;
+  vec3 col=mix(s,m,Fr); if(rp.z>.01){ float f=texture(uNoise,p/13.-uTime*.004).r*.62+(1.-texture(uNoise,p/19.).a)*.26+(1.-texture(uNoise,p/8.3).a)*.22; float k=smoothstep(.66-rp.z*.42,.90-rp.z*.40,f); col=mix(col,uSeaW*(2.0+1.6*texture(uNoise,p/2.3).g),k*.85); }
+  gl_FragColor=vec4(col,1.); }`;
 /* ---------- haze, caustics and shafts ---------- */
 const CAUS = /* glsl */`float caus(vec2 q,float sc){ vec2 w=q+(texture(uNoise,q/37.+uTime*.008).rb-.5)*3.; float a=1.-texture(uNoise,w/(11.*sc)+uTime*vec2(.021,.013)).g, b=1.-texture(uNoise,w.yx/(8.3*sc)-uTime*vec2(.017,.024)+.37).g; return smoothstep(.10,.34,a*b*1.6+.25*min(a,b)); }`;
 export const SEA_RAYS = COMMON + /* glsl */`varying vec2 vUv; uniform sampler2D uDepth; uniform mat4 uInvPR; uniform vec2 uNF; uniform float uFrame; uniform vec3 uSeaSun; layout(location=1) out highp vec4 outAux;
@@ -182,7 +185,7 @@ export class Seascape {
   }
 
   attach(sim) {
-    this.simRef = sim; sim.on('splash', (p, s, k) => { if (sim.sea) this.burst(p.x, min(p.y, -.4), p.z, k === 'in' ? 130 * s : 40 * s, k === 'in' ? 3.4 : 2, k === 'in' ? sim.player.vel : null); });
+    this.simRef = sim; sim.on('splash', (p, s, k) => { if (sim.sea) this.burst(p.x, min(p.y, -.4), p.z, k === 'in' ? 40 * s : 40 * s, k === 'in' ? 3.0 : 2, k === 'in' ? sim.player.vel : null); });
     sim.on('bump', (p) => { for (let i = 0; i < 16; i++) this.bubble(p.x + (random() - .5) * 3, p.y - 1, p.z + (random() - .5) * 3, (random() - .5) * 3, 1, (random() - .5) * 3, .05 + random() * .1); });
   }
   bubble(x, y, z, vx, vy, vz, r, life = 3.5) { const i = this.bi = (this.bi + 1) % this.q.bub; this.bw.set([x, y, z], i * 3); this.bv.set([vx, vy, vz, r, life], i * 5); this.bs[i * 2] = r; this.bs[i * 2 + 1] = 1; }
@@ -237,14 +240,14 @@ export class Seascape {
 
   /* ---------- per frame ---------- */
   update(dt, sim, cam) {
-    const p = sim.player, on = this.on = !!sim.sea; if (!on) { this.life.visible = false; return; } this.wet = p.wet; this.t = (this.t || 0) + dt;
+    const p = sim.player, on = this.on = !!sim.sea; if (!on) { this.life.visible = false; return; } this.wet = this.engine.under; this.t = (this.t || 0) + dt;
     const u = this.u, C = cam.position; if (p.wet || p.pos.y < 500) { const f = min(p.speed * .6, 40), a = p.ax; this._stream(p.pos.x + a[6] * f, p.pos.z + a[8] * f, p.wet ? 3.5 : 2.5); if (this.dirty && (this.tick++ % 4 === 0 || !this.left)) this._gather(p.pos.x, p.pos.z); }
-    this._animals(sim, C); if (!p.wet) { this._bubbles(dt, C); return; }
+    this._animals(sim, C); if (!this.wet) { this._bubbles(dt, C); return; }
     // the sun as seen from below, and how strong it is
     const E = this.engine, [k, c] = TIME[E.timeName] || TIME.golden, cl = 1 - .35 * smooth(.45, .75, E.u.uCover.value), s = E.u.uSunDir.value, su = u.uSeaSun.value.set(s.x * .75, 0, s.z * .75), h = su.length(); if (h > .6) su.multiplyScalar(.6 / h); su.y = sqrt(1 - su.x * su.x - su.z * su.z);
     u.uSeaT.value = k * cl; u.uSeaL.value.set(c[0], c[1], c[2]).multiplyScalar(3.1 * k * cl); u.uSeaA.value.set(.62, .98, 1.12).multiplyScalar(.62 * k); u.uSeaW.value.set(.022 * c[0], .265 * c[1], .420 * c[2]).multiplyScalar(k); u.uSkyX.value = E.exposure0 * .9;
     const dep = max(-p.pos.y, 0), dark = 1 - exp(-dep * .0118) * k; u.uGlow.value = smooth(.45, .9, dark); u.uLampI.value = 2.6 * smooth(.28, .75, dark) + .5; u.uLampP.value.set(p.ax[6], p.ax[7], p.ax[8]).multiplyScalar(4.4).add(p.pos).sub(C); u.uLampD.value.set(p.ax[6], p.ax[7] - .06, p.ax[8]).normalize(); this.dark = dark; u.uPl.value.copy(p.pos).sub(C);
-    this.top.position.set(C.x, 0, C.z); this._schools(dt, p, C); this._bubbles(dt, C, p);
+    this.top.position.set(C.x, 0, C.z); this._schools(dt, p, C); this._bubbles(dt, C, p.wet ? p : null);
   }
   _animals(sim, C) {
     const by = new Map(); for (const a of sim.sea.list) if (a.g.placed && a.pos.distanceToSquared(C) < (this.wet ? 1.3e5 : 9e6) && (this.wet || a.pos.y > -a.K.len * .7)) { let l = by.get(a.kind); if (!l) by.set(a.kind, l = []); l.push(a); }

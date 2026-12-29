@@ -20,7 +20,7 @@ URL options: `?q=low|med|high`, `?noadapt=1` (fixed render resolution).
 ## Code
 `js/engine.js` render pipeline, `js/shaders.js` sky, clouds, water reflections, tone mapping, `js/world.js` streamed terrain, trees and buildings, `js/local.js` the detailed square in Langford,
 `js/sim*.js` flight model, AI and mission (no rendering; `node tools/test-sim.mjs`), `js/sim-space.js` orbits, rocket and autopilot (`node tools/test-space.mjs`), `js/globe.js` Earth from space and stars,
-`js/seabed.js` the sea floor, `js/sim-sea.js` swimming and the animals (`node tools/test-sea.mjs`), `js/seascape.js` everything drawn under water, `js/sealife.js` whales, fish and coral, `js/hud-sea.js` depth, sonar and sea log, `js/aircraft.js`, `js/aircraft-more.js`, `js/cockpit.js`, `js/fx.js`,
+`js/seabed.js` the sea floor, `js/sim-sea.js` swimming and the animals (`node tools/test-sea.mjs`), `js/seascape.js` everything drawn under water, `js/sealife.js` whales, fish and coral, `js/hud-sea.js` depth, sonar and sea log, `js/splash.js` landings on water: ripples, sheets, droplets, air pocket, `js/aircraft.js`, `js/aircraft-more.js`, `js/cockpit.js`, `js/fx.js`,
 `js/hud-hornet.js` F/A-18 HUD and helmet symbology, `js/hud-space.js` orbit display, `js/hud.js` other overlays, `js/input.js`, `js/audio.js`.
 `CONTRACT.md` describes the module interfaces.
 

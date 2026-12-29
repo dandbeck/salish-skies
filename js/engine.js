@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { bakeSea } from './sea-bake.js';
 import { Globe, EARTH } from './globe.js';
 import { SEA_RAYS, SEA_COMP } from './seascape.js';
+import { Splash } from './splash.js';
 import { COMMON, FSQ, SKY_LUT, NOISE3, NOISE2, SHADE_H, CLOUDS, RESOLVE, COMPOSITE, DOWN, UP, FINAL } from './shaders.js';
 
 export const QUALITY = {
@@ -24,7 +25,7 @@ export class Engine {
     const r = this.r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
     r.autoClear = false; r.toneMapping = THREE.NoToneMapping; r.outputColorSpace = THREE.LinearSRGBColorSpace; r.info.autoReset = false; r.sortObjects = true;
     this.maxHF = r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float');
-    this.u = { uCam: { value: new V3() }, uSunDir: { value: new V3(0, 1, 0) }, uSunE: { value: new V3() }, uSkyE: { value: new V3() }, uSky: { value: null }, uWeather: { value: null }, uShadeH: { value: null }, uNoise: { value: null }, uWave: { value: null }, uH: { value: null }, uOver: { value: null }, uTime: { value: 0 }, uCover: { value: .45 }, uMie: { value: 1.2e-5 }, uNight: { value: 0 }, uDip: { value: 0 }, uDipT: { value: 0 }, uHi: { value: 0 }, uExpo: { value: 1 }, uWind: { value: 1 }, uSM: { value: null }, uSMat: { value: new THREE.Matrix4() }, uSMon: { value: 0 }, uRw: { value: [0, 1, 2].map(() => new THREE.Vector4()) }, uRwW: { value: [0, 1, 2].map(() => new THREE.Vector2()) } };
+    this.u = { uCam: { value: new V3() }, uSunDir: { value: new V3(0, 1, 0) }, uSunE: { value: new V3() }, uSkyE: { value: new V3() }, uSky: { value: null }, uWeather: { value: null }, uShadeH: { value: null }, uNoise: { value: null }, uWave: { value: null }, uH: { value: null }, uOver: { value: null }, uTime: { value: 0 }, uCover: { value: .45 }, uMie: { value: 1.2e-5 }, uNight: { value: 0 }, uDip: { value: 0 }, uDipT: { value: 0 }, uHi: { value: 0 }, uExpo: { value: 1 }, uWind: { value: 1 }, uSM: { value: null }, uSMat: { value: new THREE.Matrix4() }, uSMon: { value: 0 }, uRw: { value: [0, 1, 2].map(() => new THREE.Vector4()) }, uRwW: { value: [0, 1, 2].map(() => new THREE.Vector2()) }, uRip: { value: null }, uRipPx: { value: 1 / 256 }, uRipO: { value: new THREE.Vector4() } };
     this.objects = new THREE.Scene(); this.sun = new THREE.DirectionalLight(0xffffff, 1); this.objects.add(this.sun, this.sun.target);
     this.cockpitScene = new THREE.Scene(); this.csun = new THREE.DirectionalLight(0xffffff, 1); this.cockpitScene.add(this.csun, this.csun.target); this.cockCam = new THREE.PerspectiveCamera(60, 1, .02, 40);
     this.fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.fsMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); this.fsMesh.frustumCulled = false; this.fsScene = new THREE.Scene(); this.fsScene.add(this.fsMesh);
@@ -36,7 +37,7 @@ export class Engine {
     this.mRes = m(RESOLVE, { uCur: v(null), uAux: v(null), uHist: v(null), uHistAux: v(null), uInvPR: this.uInv, uPrevVP: M4(), uDCam: v(new V3()), uRes: V2(), uReset: v(1) });
     this.mComp = m(COMMON + COMPOSITE(EARTH), { ...U, uColor: v(null), uDepth: v(null), uCl: v(null), uClAux: v(null), uInvPR: this.uInv, uNF: this.uNF, uLRes: V2(), uSunDisc: v(1), uPR: M4() }, q.hillReflect ? { SSR: 1 } : {});
     this.mDown = m(DOWN, { uT: v(null), uCk: v(null), uCkOn: v(0), uPx: V2(), uFirst: v(0) }); this.mUp = m(UP, { uT: v(null), uB: v(null), uPx: V2(), uK: v(1) });
-    this.mFinal = m(FINAL, { uT: v(null), uBloom: v(null), uCk: v(null), uCkOn: v(0), uDepth: v(null), uCl: v(null), uPx: V2(), uSunUV: V2(), uExp: v(1), uFX: v(q.samples ? 0 : 1), uUp: v(0), uTime: v(0), uSunVis: v(0), uG: v(.012), uAspect: v(1), uHit: v(0), uSunCol: v(new V3()), uWash: v(0), uNoise: U.uNoise });
+    this.mFinal = m(FINAL, { uT: v(null), uBloom: v(null), uCk: v(null), uCkOn: v(0), uDepth: v(null), uCl: v(null), uPx: V2(), uSunUV: V2(), uExp: v(1), uFX: v(q.samples ? 0 : 1), uUp: v(0), uTime: v(0), uSunVis: v(0), uG: v(.012), uAspect: v(1), uHit: v(0), uSunCol: v(new V3()), uWash: v(0), uLens: v(0), uLensT: v(0), uNoise: U.uNoise });
     this.bakeNoise(); this.skyRT = new THREE.WebGLRenderTarget(256, 128, { type: HF, depthBuffer: false }); this.skyRT.texture.wrapS = THREE.RepeatWrapping; U.uSky.value = this.skyRT.texture;
     this.shadeRT = new THREE.WebGLRenderTarget(1024, 1024, { type: HF, format: THREE.RGBAFormat, depthBuffer: false }); U.uShadeH.value = this.shadeRT.texture;
     if (q.shadows) { const d = new THREE.DepthTexture(2048, 2048, THREE.UnsignedIntType); d.minFilter = d.magFilter = THREE.NearestFilter; this.smRT = new THREE.WebGLRenderTarget(2048, 2048, { depthTexture: d }); U.uSM.value = d; this.smCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 6000); }
@@ -100,7 +101,7 @@ export class Engine {
   }
   smMatrix(cam) { const c = this.smCam; this.u.uSMat.value.copy(c.projectionMatrix).multiply(c.matrixWorldInverse).multiply(new THREE.Matrix4().makeTranslation(cam.position)); }
   render({ world, cam, fx, dt, cockpit, hit = 0, player = null }) {
-    if (this.sea && player?.wet) { this.renderSea(world, cam, dt, cockpit, hit); return; }
+    if (this.sea && this.under) { this.renderSea(world, cam, dt, cockpit, hit); return; }
     const r = this.r, u = this.u; r.info.reset(); this.frame++; u.uTime.value += dt; cam.updateMatrixWorld(); cam.matrixWorldInverse.copy(cam.matrixWorld).invert(); u.uCam.value.copy(cam.position); this.globe.update(cam, player); this.updateSky(cam.position.y);
     if (this.shadeDirty && world.hTex) { this.shadeDirty = false; const m = new THREE.ShaderMaterial({ vertexShader: FSQ, fragmentShader: SHADE_H, uniforms: { uH: { value: world.hTex }, uSunDir: u.uSunDir }, depthTest: false }); this.pass(m, this.shadeRT); m.dispose(); }
     for (const l of [this.sun, this.csun]) { l.target.position.copy(l === this.sun ? cam.position : new V3()); l.position.copy(l.target.position).addScaledVector(u.uSunDir.value, 100); }
@@ -111,6 +112,7 @@ export class Engine {
     c = this.mRes.uniforms; c.uCur.value = this.cl.textures[0]; c.uAux.value = this.cl.textures[1]; c.uHist.value = this.hA.textures[0]; c.uHistAux.value = this.hA.textures[1]; c.uPrevVP.value.copy(this.prevVP); c.uDCam.value.copy(cam.position).sub(this.prevCam); c.uRes.value.set(this.lw, this.lh); c.uReset.value = this.reset > 0 ? 1 : 0; this.pass(this.mRes, this.hB); [this.hA, this.hB] = [this.hB, this.hA]; this.prevVP.copy(pr); this.prevCam.copy(cam.position); if (this.reset) this.reset--;
     c = this.mComp.uniforms; c.uColor.value = this.main.texture; c.uDepth.value = depth; c.uCl.value = this.hA.textures[0]; c.uClAux.value = this.hA.textures[1]; c.uLRes.value.set(this.lw, this.lh); c.uPR.value.copy(pr); r.setRenderTarget(this.comp); r.clear(true, true, false); this.pass(this.mComp, this.comp); this.globe.draw(cam);
     if (fx) { fx.setDepth(depth, cam.near, cam.far, this.W, this.H_); r.setRenderTarget(this.comp); r.render(fx.scene, cam); }
+    this.splash?.draw(cam, this.main.texture, depth, { rt: this.comp }, this.W, this.H_);
     this.finish(cam, cockpit, hit, rot, depth, false, dt);
   }
   /** Cockpit layer, bloom, tone mapping: the same above and below the surface. */
@@ -119,7 +121,7 @@ export class Engine {
     if (cockpit) { const k = this.cockCam; k.fov = cam.fov; k.aspect = cam.aspect; k.quaternion.copy(cam.quaternion); k.updateProjectionMatrix(); r.setRenderTarget(this.ck); r.setClearColor(0, 0); r.clear(); r.render(this.cockpitScene, k); r.setClearColor(0, 1); } // own full-resolution, multisampled layer
     // bloom
     let src = this.comp.texture, sw = this.W, sh = this.H_; this.blo.forEach((b, i) => { const d = this.mDown.uniforms; d.uT.value = src; d.uPx.value.set(1 / sw, 1 / sh); d.uFirst.value = i ? 0 : 1; d.uCk.value = this.ck.texture; d.uCkOn.value = cockpit ? 1 : 0; this.pass(this.mDown, b[0]); src = b[0].texture; sw = b[0].width; sh = b[0].height; }); for (let i = this.blo.length - 2; i >= 0; i--) { const p = this.mUp.uniforms; p.uT.value = src; p.uB.value = this.blo[i][0].texture; p.uPx.value.set(1 / sw, 1 / sh); this.pass(this.mUp, this.blo[i][1]); src = this.blo[i][1].texture; sw = this.blo[i][1].width; sh = this.blo[i][1].height; }
-    const f = this.mFinal.uniforms, sp = u.uSunDir.value.clone().applyMatrix4(rot), vis = sp.z < 0 && !under; f.uT.value = this.comp.texture; f.uBloom.value = src; f.uCk.value = this.ck.texture; f.uCkOn.value = cockpit ? 1 : 0; f.uDepth.value = depth; f.uCl.value = this.hA.textures[0]; f.uPx.value.set(1 / this.W, 1 / this.H_); f.uExp.value = under ? 1 : this.exposure; f.uWash.value = this.wash || 0; f.uUp.value = this.scale < .99 ? 1 : 0; f.uTime.value = u.uTime.value % 10; f.uHit.value = hit; f.uAspect.value = cam.aspect;
+    const f = this.mFinal.uniforms, sp = u.uSunDir.value.clone().applyMatrix4(rot), vis = sp.z < 0 && !under; f.uT.value = this.comp.texture; f.uBloom.value = src; f.uCk.value = this.ck.texture; f.uCkOn.value = cockpit ? 1 : 0; f.uDepth.value = depth; f.uCl.value = this.hA.textures[0]; f.uPx.value.set(1 / this.W, 1 / this.H_); f.uExp.value = under ? 1 : this.exposure; f.uWash.value = this.wash || 0; f.uLens.value = under ? 0 : this.lens || 0; f.uLensT.value = this.lensT || 0; f.uUp.value = this.scale < .99 ? 1 : 0; f.uTime.value = u.uTime.value % 10; f.uHit.value = hit; f.uAspect.value = cam.aspect;
     let g = 0; if (vis) {
       sp.applyMatrix4(cam.projectionMatrix); f.uSunUV.value.set(sp.x * .5 + .5, sp.y * .5 + .5); const m = Math.max(Math.abs(sp.x), Math.abs(sp.y)), up = u.uSunDir.value.y + Math.sin(u.uDipT.value);
       g = f.uSunVis.value = Math.min(1, Math.max(0, (1.45 - m) / .45)) * Math.min(1, Math.max(0, up * 60 + .3)); const e = u.uSunE.value, k = this.sunColor, h = u.uHi.value; f.uSunCol.value.set(e.x + (k.r - e.x) * h, e.y + (k.g - e.y) * h, e.z + (k.b - e.z) * h).multiplyScalar(.10 * (1 + 4.5 * (1 - h))); g *= Math.max(0, 1 - m * .6);
@@ -133,7 +135,7 @@ export class Engine {
       const e = new THREE.Scene(); e.add(new THREE.Mesh(new THREE.SphereGeometry(10, 24, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, vertexShader: 'varying vec3 d; void main(){ d=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying vec3 d; void main(){ float y=normalize(d).y; vec3 c=mix(vec3(.03,.10,.16),vec3(.16,.50,.62),smoothstep(-.7,.4,y)); c+=vec3(1.1,1.6,1.7)*smoothstep(.66,.95,y); gl_FragColor=vec4(c,1.); }' }))); this.seaEnv = this.pmrem.fromScene(e, 0, .1, 100);
   }
   /** Get ready to dive: called while loading. */
-  warmSea(cam) { if (!this.mSea) this.makeSea(); this.sea.warm(this.r, cam); for (const m of [this.mRays, this.mSea]) { this.fsMesh.material = m; this.r.compile(this.fsScene, this.fsCam); } }
+  warmSea(cam) { if (!this.mSea) this.makeSea(); this.sea.warm(this.r, cam); this.splash?.warm(this.r, cam); for (const m of [this.mRays, this.mSea]) { this.fsMesh.material = m; this.r.compile(this.fsScene, this.fsCam); } }
   /** One frame with the camera under water. The land, sky and clouds are not drawn at all; seascape.js has everything in view. */
   renderSea(world, cam, dt, cockpit, hit) {
     const r = this.r, u = this.u, S = this.sea, q = this.q; r.info.reset(); this.frame++; u.uTime.value += dt; cam.near = .5; cam.far = 1400; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); cam.matrixWorldInverse.copy(cam.matrixWorld).invert(); u.uCam.value.copy(cam.position); this.updateSky(2); if (this.frame % 4 === 0) world.update(cam);     // keep the land ready for the way out
@@ -145,7 +147,7 @@ export class Engine {
     let c = this.mRays.uniforms; c.uDepth.value = depth; c.uFrame.value = this.frame % 64; this.pass(this.mRays, this.cl);
     c = this.mRes.uniforms; c.uCur.value = this.cl.textures[0]; c.uAux.value = this.cl.textures[1]; c.uHist.value = this.hA.textures[0]; c.uHistAux.value = this.hA.textures[1]; c.uPrevVP.value.copy(this.prevVP); c.uDCam.value.copy(cam.position).sub(this.prevCam); c.uRes.value.set(this.lw, this.lh); c.uReset.value = this.reset > 0 ? 1 : 0; this.pass(this.mRes, this.hB); [this.hA, this.hB] = [this.hB, this.hA]; this.prevVP.copy(pr); this.prevCam.copy(cam.position); if (this.reset) this.reset--;
     c = this.mSea.uniforms; c.uColor.value = this.main.texture; c.uDepth.value = depth; c.uClAux.value = this.hA.textures[1]; c.uLRes.value.set(this.lw, this.lh); this.pass(this.mSea, this.comp);
-    S.setPost(depth, cam, this.W, this.H_); r.setRenderTarget(this.comp); r.render(S.post, cam); this.finish(cam, cockpit, hit, rot, depth, true, dt);
+    S.setPost(depth, cam, this.W, this.H_); r.setRenderTarget(this.comp); r.render(S.post, cam); this.splash?.draw(cam, this.main.texture, depth, { rt: this.comp, below: true }, this.W, this.H_); this.finish(cam, cockpit, hit, rot, depth, true, dt);
     [O.environment, , this.sun.intensity] = keep; CK.environment = keep[0]; this.csun.intensity = keep[2]; this.sun.color.copy(keep[1]); this.csun.color.copy(keep[1]); O.environmentIntensity = CK.environmentIntensity = 1;
   }
   adapt(ms) { // keep frame rate by trading resolution

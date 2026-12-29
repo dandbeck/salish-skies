@@ -1,6 +1,7 @@
 // Streaming world: terrain quadtree, water, trees, buildings, bridges, landmarks.
 import * as THREE from 'three';
 import { COMMON, SEA } from './shaders.js';
+import { RIPPLE } from './splash.js';
 
 export const ORIGIN_E = 511920, ORIGIN_N = 5426920, WORLD = 163840, HALF = 81920;
 const DATA = new URL('../data/', import.meta.url).href;
@@ -99,7 +100,7 @@ const T_FS = COMMON + '#ifdef LOCAL\nvarying vec2 vLq;\n' + LOC_FS + '#endif\n' 
 #endif
 uniform sampler2D uImg,uGeo,uWave,uH,uOver; uniform vec4 uGeoR; uniform vec4 uRw[3]; uniform vec2 uRwW[3]; uniform float uWind;
 ${SEA}
-
+${RIPPLE}
 varying vec2 vF,vI; varying vec3 vRel;
 float rwLight=0.;
 vec3 runway(vec3 alb, vec2 p, float d){
@@ -169,7 +170,7 @@ void main(){
 #endif
     vec4 sw=sea(p,wr,d,gl);
     if(d<700.){ vec2 pd=V.xz/max(V.y,.10); float k=1.-smoothstep(350.,700.,d); for(int i=0;i<WAVE_IT;i++){ p=wp.xz+pd*clamp(sw.w,-1.2,1.2)*k; sw=sea(p,wr,d,gl); } }          // waves have height: shift the look-up along the view ray
-    float f1=exp(-d/3800.),f2=exp(-d/1200.),f3=exp(-d/330.),f5=exp(-d/60.); vec2 sl=sw.xy;
+    float f1=exp(-d/3800.),f2=exp(-d/1200.),f3=exp(-d/330.),f5=exp(-d/60.); vec3 rpl=ripple(wp.xz); vec2 sl=sw.xy+rpl.xy;
     vec3 wn=normalize(vec3(-sl.x,1.,-sl.y)); vec3 dx=dFdx(wn),dy=dFdy(wn);
     float var_=(.0022+.0045*(1.-f1)+.0075*(1.-f2)+.0085*(1.-f3))*gl*gl+min(.18*(dot(dx,dx)+dot(dy,dy)),.02);                                                      // widen the highlight where waves are finer than a pixel
     float nv=max(dot(wn,V),.0); // average fresnel over unresolved slopes
@@ -194,6 +195,7 @@ void main(){
     // whitecaps and shoreline wash
     float fo=smoothstep(.80,.95,texture(uNoise,p/vec2(38.,61.)+uTime*vec2(.006,.009)).r*.75+texture(uNoise,p/vec2(9.,17.)+uTime*.012).b*.45)*f1*smoothstep(.95,1.7,gl);
     if(d<900.){ float ff=texture(uNoise,p/5.3+uTime*.02).b*.55+texture(uNoise,p/1.7-uTime*.03).a*.45; fo=max(fo,smoothstep(.42,1.05,sw.w+ff*.55-.18)*smoothstep(.38,.62,ff)*(1.-smoothstep(300.,900.,d))*.8); }          // foam on the steepest crests
+    if(rpl.z>.01){ vec2 fp=p+(texture(uNoise,p/9.).rb-.5)*2.2; float rf=texture(uNoise,p/13.-uTime*.004).r*.62+(1.-texture(uNoise,fp/19.+uTime*.002).a)*.26+(1.-texture(uNoise,fp/8.3).a)*.22+(1.-texture(uNoise,fp/2.9).a)*.12; fo=max(fo,smoothstep(.74-rpl.z*.42,.95-rpl.z*.40,rf)*1.1); wc+=vec3(.012,.075,.075)*(uSunE*max(uSunDir.y,.1)*.35+uSkyE*.6)*min(rpl.z,1.2)*(1.-Fr); }      // churned water: foam on top, pale with air below
     float shore=smoothstep(.02,.5,1.-water)*smoothstep(.35,.75,texture(uNoise,p/17.+uTime*.013).r+.18*sin(uTime*.7+(p.x+p.y)*.05))*exp(-d/3000.);
     wc=mix(wc,vec3(.62)/PI*(uSunE*max(uSunDir.y,.22)*sun+uSkyE*1.3),sat(fo*.85+shore*.5));
     col=mix(col,wc,water); if(water>=.995) col=wc; wf=water*sat(Fr);

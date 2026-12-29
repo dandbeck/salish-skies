@@ -10,7 +10,7 @@ const load = async (p) => { const w = where.get(p); return w ? new Uint8Array(gu
 // land wherever the survey says there is no water
 const world = { heightAt: (x, z) => world.sea.depth(x, z) > 0.2 ? 0 : 3, isWater: (x, z) => world.heightAt(x, z) < 0.6 }; world.obstacleAt = world.heightAt; world.sea = new Seabed(world, load);
 const TURN = { x: -29480, z: 33840 }; world.sea.ensure(TURN.x, TURN.z, 9000); while (!world.sea.ensure(TURN.x, TURN.z, 9000)) await new Promise((r) => setTimeout(r, 20));
-const ctl = (o = {}) => ({ pitch: 0, roll: 0, yaw: 0, throttle: 0.7, ...o }), mk = (spawn, aircraft = 'puffin', mode = 'free') => { const s = new Sim(world); s.ev = []; for (const k of ['splash', 'explode', 'playerDown', 'bump', 'spotted', 'message', 'belly']) s.on(k, (...a) => s.ev.push([k, ...a.map((v) => v && v.isVector3 ? v.clone() : v)])); s.start({ mode, aircraft, spawn: { ...TURN, z: TURN.z - 1500, y: 200, heading: 0, speed: 120, ...spawn } }); return s; };
+const ctl = (o = {}) => ({ pitch: 0, roll: 0, yaw: 0, throttle: 0.7, ...o }), mk = (spawn, aircraft = 'puffin', mode = 'free') => { const s = new Sim(world); s.ev = []; for (const k of ['skim', 'skimEnd', 'splash', 'explode', 'playerDown', 'bump', 'spotted', 'message', 'belly']) s.on(k, (...a) => s.ev.push([k, ...a.map((v) => v && v.isVector3 ? v.clone() : v)])); s.start({ mode, aircraft, spawn: { ...TURN, z: TURN.z - 1500, y: 200, heading: 0, speed: 120, ...spawn } }); return s; };
 const run = (s, c, t, cb) => { for (let i = 0; i < t * 60; i++) { if (cb && cb(i / 60, c) === false) return; s.update(1 / 60, c); } }, n = (s, k) => s.ev.filter((e) => e[0] === k).length;
 const finite = (p) => Number.isFinite(p.pos.x + p.pos.y + p.pos.z + p.vel.length() + p.quat.x + p.quat.w);
 
@@ -20,8 +20,12 @@ const finite = (p) => Number.isFinite(p.pos.x + p.pos.y + p.pos.z + p.vel.length
 }
 for (const [name, pitch, roll, v] of [['shallow', -0.15, 0, 110], ['steep and fast', -1.2, 0, 220], ['flat on its back', -0.4, 3, 150], ['wing first', -0.5, 1.5, 90]]) {
   const s = mk({}), p = s.player, { setHPR, derive } = await import('../js/sim-flight.js'); setHPR(p.quat, 0, pitch, roll); p.vel.set(0, Math.sin(pitch) * v, -Math.cos(pitch) * v); derive(p); let low = 0, bad = false, fast = 0, inAt = -1;
-  run(s, ctl({ throttle: 0.6 }), 12, (t) => { if (p.wet && inAt < 0) inAt = t; if (p.wet) { low = Math.min(low, p.pos.y); if (t > inAt + 3) fast = Math.max(fast, p.speed); if (p.pos.y < world.sea.bedAt(p.pos.x, p.pos.z)) bad = true; } if (!finite(p)) bad = true; });
+  run(s, ctl({ throttle: 0.6 }), 18, (t) => { if (p.wet && inAt < 0) inAt = t; if (p.wet) { low = Math.min(low, p.pos.y); if (t > inAt + 3) fast = Math.max(fast, p.speed); if (p.pos.y < world.sea.bedAt(p.pos.x, p.pos.z)) bad = true; } if (!finite(p)) bad = true; });
   check('dive in, ' + name, p.alive && p.wet && !bad && n(s, 'splash') >= 1 && !n(s, 'explode') && !n(s, 'playerDown') && fast < 60, `deepest ${f1(low)} m, ${f1(fast)} m/s after 3 s, roll ${f1(p.roll)}`);
+}
+{ // flat and fast: ploughs along the surface while it slows, and only then goes under; pulling up skips off again
+  const go = (stick) => { const s = mk({ speed: 100 }), p = s.player; p.pos.y = 12; let t0 = -1, t1 = -1, v0 = 0, v1 = 0; run(s, ctl({ throttle: 0.6 }), 10, (t, c) => { c.pitch = p.skim ? stick : p.wet ? 0 : t0 > 0 ? 0 : p.vel.y > -6 ? -0.25 : 0; if (p.skim && t0 < 0) { t0 = t; v0 = p.speed; } if (p.wet && t1 < 0) { t1 = t; v1 = p.speed; } if (!finite(p)) t1 = -99; if (stick > 0 && t0 > 0 && t > t0 + 1.5) return false; }); return { s, p, t0, t1, v0, v1 }; };
+  const a = go(0); check('ploughs in and slows', a.p.wet && a.t1 - a.t0 > 0.8 && a.t1 - a.t0 < 2.4 && a.v1 < a.v0 - 25, `${f1(a.t1 - a.t0)} s on the surface, ${f1(a.v0)} to ${f1(a.v1)} m/s`); const b = go(1); check('skips off when pulled up', !b.p.wet && !b.p.skim && b.p.pos.y > 3 && b.p.alive, `at ${f1(b.p.pos.y)} m`);
 }
 { // up and out again, and it flies
   const s = mk({ wet: true, y: -30 }), p = s.player; let top = 0, out = -1; run(s, ctl({ throttle: 1 }), 3); run(s, ctl({ throttle: 1 }), 14, (t, c) => { c.pitch = p.wet ? (p.pitch < 0.6 ? 1 : 0) : p.pitch > 0.35 ? -0.1 : 0; if (!p.wet && out < 0) out = t; top = Math.max(top, p.pos.y); });

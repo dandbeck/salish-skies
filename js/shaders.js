@@ -322,7 +322,7 @@ precision highp float; varying vec2 vUv; uniform sampler2D uT,uB; uniform vec2 u
 void main(){ vec3 c=vec3(0.); for(int x=-1;x<2;x++)for(int y=-1;y<2;y++){ float w=(x==0?2.:1.)*(y==0?2.:1.)/16.; c+=texture2D(uT,vUv+vec2(x,y)*uPx).rgb*w; } gl_FragColor=vec4(texture2D(uB,vUv).rgb+c*uK,1.); }`;
 
 export const FINAL = /* glsl */`
-precision highp float; varying vec2 vUv; uniform sampler2D uT,uBloom,uDepth,uCl,uCk; uniform vec2 uPx,uSunUV; uniform float uCkOn,uUp,uExp,uFX,uTime,uSunVis,uG,uAspect,uHit,uWash; uniform vec3 uSunCol; uniform sampler2D uNoise;
+precision highp float; varying vec2 vUv; uniform sampler2D uT,uBloom,uDepth,uCl,uCk; uniform vec2 uPx,uSunUV; uniform float uCkOn,uUp,uExp,uFX,uTime,uSunVis,uG,uAspect,uHit,uWash,uLens,uLensT; uniform vec3 uSunCol; uniform sampler2D uNoise;
 // AgX (Troy Sobotka), minimal fit by Benjamin Wrensch, with a punchier look
 vec3 agxC(vec3 x){ vec3 a=x*x,b=a*a; return 15.5*b*a-40.14*b*x+31.96*b-6.868*a*x+.4298*a+.1191*x-.00232; }
 vec3 tone(vec3 v){
@@ -339,7 +339,12 @@ vec3 big(vec2 uv){ vec2 p=uv/uPx, c=floor(p-.5)+.5, f=p-c, w0=f*(-.5+f*(1.-.5*f)
   vec3 r=(TM(CT(vec2(b.x,a.y)))*w.x*w0.y+TM(CT(vec2(a.x,b.y)))*w0.x*w.y+TM(CT(b))*w.x*w.y+TM(CT(vec2(e.x,b.y)))*w3.x*w.y+TM(CT(vec2(b.x,e.y)))*w.x*w3.y)/(w.x*w0.y+w0.x*w.y+w.x*w.y+w3.x*w.y+w.x*w3.y);
   r=clamp(r,0.,.985); return r/(1.-max(r.r,max(r.g,r.b))); }
 void main(){
-  vec2 uv=vUv; vec3 c=uUp>.5?big(uv):smp(uv);
+  vec2 uv=vUv;
+  if(uLens>.01){ // water running down the lens after breaking out
+    vec2 w=vec2(vUv.x*uAspect,vUv.y); float wob=texture2D(uNoise,vec2(w.x*.7,w.y*.5+uLensT*.05)).r-.5; vec2 a=vec2(w.x*.85+wob*.10,w.y*.16+uLensT*.16), b=w*.24+vec2(0.,uLensT*.012); vec2 e=vec2(.006,0.);
+    float r=texture2D(uNoise,a).a*.6+texture2D(uNoise,a*2.3+.4).g*.4, m=smoothstep(.62-uLens*.22,.80-uLens*.12,r+uLens*.12*(1.-vUv.y)); vec2 g=vec2(texture2D(uNoise,a+e.xy).a-texture2D(uNoise,a-e.xy).a,(texture2D(uNoise,a+e.yx).a-texture2D(uNoise,a-e.yx).a)*.5);
+    float d=texture2D(uNoise,b).a, dm=smoothstep(.74,.81,d)*smoothstep(.0,.25,uLens)*smoothstep(.54,.60,texture2D(uNoise,w*.31+.7).r); vec2 dg=vec2(texture2D(uNoise,b+e.xy).a-d,texture2D(uNoise,b+e.yx).a-d); uv=clamp(uv+(g*m*.012+dg*dm*.8)*uLens*uLens*(3.-2.*uLens),vec2(.002),vec2(.998)); }
+  vec3 c=uUp>.5?big(uv):smp(uv);
   if(uFX>.5&&texture2D(uT,uv).a>.5){ // edge AA on tonemap-ish luma
     vec3 L=vec3(.3,.59,.11); 
     #define Lu(o) (dot(smp(uv+(o)*uPx),L))
@@ -348,7 +353,7 @@ void main(){
     float mn=min(m,min(min(nw,ne),min(sw,se))),mx=max(m,max(max(nw,ne),max(sw,se)));
     if(mx-mn>max(.03,mx*.09)){ vec2 d=vec2(-((nw+ne)-(sw+se)),(nw+sw)-(ne+se)); float r=1./(min(abs(d.x),abs(d.y))+max((nw+ne+sw+se)*.03,.008)); d=clamp(d*r,-6.,6.)*uPx;
       vec3 a=.5*(smp(uv+d*(1./3.-.5))+smp(uv+d*(2./3.-.5))); vec3 b=a*.5+.25*(smp(uv-d*.5)+smp(uv+d*.5)); float lb=dot(b,L); lb=lb/(1.+lb); c=(lb<mn||lb>mx)?a:b; } }
-  float open=1.; vec4 ck=vec4(0.); if(uCkOn>.5){ ck=texture2D(uCk,uv); open=1.-texture2D(uCk,uSunUV).a; }
+  float open=1.; vec4 ck=vec4(0.); if(uCkOn>.5){ ck=texture2D(uCk,vUv); open=1.-texture2D(uCk,uSunUV).a; }
   vec3 b=texture2D(uBloom,uv).rgb; c=c*.965+b*.0085;
   vec3 gl=vec3(0.);
   if(uSunVis>.01){ // the sun in your eyes: hot core, rays, a veil over everything, lens ghosts
@@ -364,8 +369,8 @@ void main(){
   vec2 q=uv-.5; c*=1.-dot(q,q)*.55;
   float vg=1.-dot(q,q)*.55; c=tone(c*uExp); if(ck.a>.002) c=c*(1.-ck.a)+tone((min(ck.rgb,vec3(60.))/ck.a+b*.006+gl*.30)*vg*uExp)*ck.a; // blended after tone mapping: clean edges against a bright sky
   c=mix(c,vec3(c.r*.6+.35,c.g*.3,c.b*.3),uHit*smoothstep(.25,.75,length(q)));
-  if(uWash>.003){ vec2 w=uv*vec2(uAspect,1.)+(texture2D(uNoise,uv*.9+uTime*.05).rb-.5)*.35; vec2 dn=vec2(uTime*.12,uTime*.75); float a=texture2D(uNoise,w*vec2(.42,.26)+dn*.6).r, b=texture2D(uNoise,w*vec2(1.3,.62)+dn).r, d=texture2D(uNoise,w*vec2(2.1,1.5)+dn*1.5).b, e=texture2D(uNoise,w*.9+dn*1.2).a;
-    float f=a*.55+b*.35+d*.22, m=smoothstep(0.,.20,f-(.86-uWash*.62)); c=mix(c,vec3(.74,.90,.95)*(.62+.5*b+.22*e*e),m*min(uWash*1.5,.95)); }   // white water sweeping past as you go through the surface
+  if(uWash>.003){ vec2 w=uv*vec2(uAspect,1.)+(vec2(texture2D(uNoise,uv*.5+uTime*.04).r,texture2D(uNoise,uv.yx*.5+.3).r)-.5)*.24; vec2 dn=vec2(uTime*.12,uTime*.75); float a=texture2D(uNoise,w*vec2(.42,.26)+dn*.6).r, b=texture2D(uNoise,w*vec2(1.3,.62)+dn).r, d=texture2D(uNoise,w*vec2(2.1,1.5)+dn*1.5).b, e=texture2D(uNoise,w*.9+dn*1.2).a;
+    float f=a*.55+b*.35+d*.22, m=smoothstep(0.,.20,f-(.86-uWash*.62)); c=mix(c,vec3(.74,.90,.95)*(.62+.5*b+.22*e*e),m*min(uWash*1.5,.95)*(1.-ck.a)); }   // white water sweeping past as you go through the surface
   float n=fract(sin(dot(gl_FragCoord.xy+uTime*61.,vec2(12.9898,78.233)))*43758.5453); c+=(n-.5)*uG;
   gl_FragColor=vec4(c,1.);
 }`;

@@ -63,7 +63,7 @@ export class GameAudio {
     on('radio', (r) => this.radio(r));
     on('belly', (p, kind, s) => { this._thump(95, 30, 1.2, 0.5); this._burst({ f0: kind === 'water' ? 1400 : 800, f1: 250, q: 0.5, gain: 1.1, dur: kind === 'water' ? 1.3 : 0.7 }); }); on('scrape', (p, kind, k) => this.scrape(kind, k));
     on('splash', (pos, s, k) => this.splash(pos, s, k)); on('bump', (pos, k) => { this._thump(120, 45, 0.9 * k, 0.25); this._burst({ buf: this.brown, type: 'lowpass', f0: 500, f1: 120, gain: 0.8 * k, dur: 0.3 }); });
-    on('ping', () => this.ping()); on('spotted', () => { [660, 880, 1175].forEach((f, i) => this.blip(f, 0.28, 0.09, i * 0.09)); });
+    on('skim', (p, V) => { this._thump(105, 38, 0.8, 0.35); this._skimT = 0; }); on('ping', () => this.ping()); on('spotted', () => { [660, 880, 1175].forEach((f, i) => this.blip(f, 0.28, 0.09, i * 0.09)); });
     on('weapon', () => this.blip(520, 0.04, 0.06)); on('thud', (o) => this.thud(o.pos)); on('launch', (o) => this.whee(o.pos)); on('truck', () => this.truckAway());
     on('message', (m) => { const x = m && m.text ? m.text : m; if (CLIPS[x]) this.warn(x, KID.test(x) ? 0.8 : 2.5, /inbound|Wave/.test(x)); });
     on('incoming', (b) => { if (b && sim.player && sim.player.kind !== 'cessna') this.warn('missile', 6); });
@@ -214,7 +214,7 @@ export class GameAudio {
     const wet = !!p && p.wet;
     this._set(this.cabin.frequency, wet ? 420 : inside ? 11000 * Math.pow(shut / 11000, seal) : 17000, wet ? 0.04 : 0.1);
     this._set(this.cabinG.gain, wet ? 0.55 : inside ? 1.15 - 0.35 * seal : 1, 0.1);
-    this._set(this.deep.g.gain, wet ? 0.34 : 0, 0.15); this._set(this.flow.g.gain, wet ? clamp(v / 75, 0, 1.4) ** 1.5 * 0.13 : 0, 0.15); this._set(this.flow.f.frequency, 260 + v * 6, 0.15); if (wet && sim.sea) this._whales(sim, p);
+    this._set(this.deep.g.gain, wet ? 0.34 : 0, 0.15); this._set(this.flow.g.gain, wet ? clamp(v / 75, 0, 1.4) ** 1.5 * 0.13 : 0, 0.15); this._set(this.flow.f.frequency, 260 + v * 6, 0.15); if (wet && sim.sea) this._whales(sim, p); if (p && p.skim && this._ok('skimr', 0.07)) this._burst({ f0: 700 + v * 9 + Math.random() * 500, f1: 420, q: 0.35, gain: clamp(v / 110, 0.2, 0.9), atk: 0.03, dur: 0.30 });
 
     const J = live && !cess ? (inside ? (p.burn > 0.02 ? 0.85 : 0.12 + 0.88 * thin) : Math.max(0.04, thin)) : 0, pw = rpm * rpm;
     this._set(this.jRumble.g.gain, J * (0.14 + 0.36 * pw)); this._set(this.jRumble.f.frequency, 130 + 330 * rpm);

@@ -8,6 +8,7 @@ import { GameAudio } from './audio.js';
 import * as AC from './aircraft.js';
 import { createPuffin, createTutor, createZoom, createRaven } from './aircraft-more.js';
 import { Seascape } from './seascape.js';
+import { Splash } from './splash.js';
 import { TOP } from './sim-sea.js';
 import { Fx } from './fx.js';
 import { createCockpit } from './cockpit.js';
@@ -85,7 +86,7 @@ async function applyQuality() {
   clearModels(); if (cockpit) { engine.cockpitScene.remove(cockpit.object); cockpit.dispose?.(); cockpit = null; cockKind = ''; }
   const old = engine, cv = $('gl'), fresh = cv.cloneNode(false); cv.replaceWith(fresh); old.r.setAnimationLoop(null); old.r.dispose(); old.r.forceContextLoss();
   engine = new Engine(fresh, wantQ()); world = new World(engine.r, engine.u, engine.q); resize(); await world.init(p => { $('vb').style.width = p * 100 + '%'; }); applyTime(); landmarks = world.landmarks;
-  sim.world = world; engine.sea?.dispose(); engine.sea = new Seascape(engine, world); engine.sea.attach(sim); fx = new Fx({ quality: engine.qn }); fx.attach(sim); last = performance.now();
+  sim.world = world; engine.sea?.dispose(); engine.splash?.dispose(); engine.sea = new Seascape(engine, world); engine.sea.attach(sim); engine.splash = new Splash(engine); engine.splash.attach(sim); fx = new Fx({ quality: engine.qn }); fx.attach(sim); last = performance.now();
 }
 
 /* ---------- start ---------- */
@@ -103,7 +104,7 @@ async function begin(co) {
   readyFn = () => { n++; pk = Math.max(pk, world.loading); $('vb').style.width = Math.round(100 * Math.max(.05, 1 - world.loading / pk)) + '%'; if ((n > 25 && world.loading < 2 && (startOpts.aircraft !== 'puffin' || engine.sea.prepare(startOpts.spawn.x, startOpts.spawn.z) === 0)) || performance.now() - t0 > 25000) { readyFn = null; launch(); } };
 }
 function launch() {
-  clearModels(); const s = startOpts.spawn; if (s.onGround) s.y = world.heightAt(s.x, s.z); ended = extra = false; deathT = 0; flash = rumble = barrier = engine.wash = 0; supersonic = false; paused = false;
+  clearModels(); const s = startOpts.spawn; if (s.onGround) s.y = world.heightAt(s.x, s.z); ended = extra = false; deathT = 0; flash = rumble = barrier = engine.wash = engine.lens = 0; engine.under = false; engine.splash.clear(); hang.on = false; hang.out = 9; supersonic = false; paused = false;
   sim.start({ ...startOpts, spawn: { ...s } }); input.setAircraft(startOpts.aircraft); input.setKids(sim.kids); input.settings.mouse = cfg.control === 'mouse' && !coarse; input.settings.invertPitch = cfg.pitch === 'invert'; input.setVisible(true);
   if (cockKind !== startOpts.aircraft) { if (cockpit) { engine.cockpitScene.remove(cockpit.object); cockpit.dispose?.(); } cockpit = createCockpit(startOpts.aircraft, { quality: engine.qn }); cockKind = startOpts.aircraft; engine.cockpitScene.add(cockpit.object); }
   view = !sim.kids && cfg.start !== 'orbit' && startOpts.aircraft !== 'puffin' && (startOpts.aircraft !== 'cessna' || s.onGround) ? 'cockpit' : 'chase'; truckHold = 0; camQ.copy(sim.player.quat); camD = 1; engine.reset = 2; audio.setPaused(false); audio.setMuted(muted); state = 'play'; $('veil').classList.add('off'); last = performance.now();
@@ -123,7 +124,7 @@ const MAKE = { puffin: createPuffin, tutor: createTutor, zoom: createZoom, raven
 const gModels = new Map(), SHAPE = { ir: [1, 1], radar: [1.15, 1.2], agm: [2.1, 0.85], rkt: [0.6, 0.5] };
 function clearModels() { for (const m of gModels.values()) { engine.objects.remove(m.object); m.dispose(); } gModels.clear(); for (const m of [...models.values(), ...mslModels.values()]) { engine.objects.remove(m.object); m.dispose?.(); } models.clear(); mslModels.clear(); }
 function syncModels(dt) {
-  const seen = new Set(); for (const p of sim.planes) { seen.add(p.id); let m = models.get(p.id); if (!m || m.kind !== p.kind) { if (m) { engine.objects.remove(m.object); m.dispose?.(); } const far = p !== sim.player; m = MAKE[p.kind]({ quality: far && engine.qn !== 'high' ? 'low' : engine.qn }); m.kind = p.kind; models.set(p.id, m); engine.objects.add(m.object); } const o = m.object; o.position.copy(p.pos); o.quaternion.copy(p.quat); o.visible = (p.alive || p.wreck || p.slide) && !(p === sim.player && view === 'cockpit') && !(p !== sim.player && sim.player.wet) && o.position.distanceToSquared(cam.position) < 4e8; if (o.visible) m.update(dt, p, env); }
+  const seen = new Set(); for (const p of sim.planes) { seen.add(p.id); let m = models.get(p.id); if (!m || m.kind !== p.kind) { if (m) { engine.objects.remove(m.object); m.dispose?.(); } const far = p !== sim.player; m = MAKE[p.kind]({ quality: far && engine.qn !== 'high' ? 'low' : engine.qn }); m.kind = p.kind; models.set(p.id, m); engine.objects.add(m.object); } const o = m.object; o.position.copy(p.pos); o.quaternion.copy(p.quat); o.visible = (p.alive || p.wreck || p.slide) && !(p === sim.player && view === 'cockpit') && !(p !== sim.player && engine.under) && o.position.distanceToSquared(cam.position) < 4e8; if (o.visible) m.update(dt, p, env); }
   for (const [id, m] of models) if (!seen.has(id)) { engine.objects.remove(m.object); m.dispose?.(); models.delete(id); }
   const ms = new Set(sim.missiles); for (const q of sim.missiles) { if (!q.alive) continue; let m = mslModels.get(q); if (!m) { m = AC.createMissile(); mslModels.set(q, m); engine.objects.add(m.object); } const sc = SHAPE[Object.keys(WEAPONS).find(k => WEAPONS[k] === q.w)] || SHAPE.ir; m.object.scale.set(sc[0], sc[0], sc[1]); m.object.visible = true; m.object.position.copy(q.pos); m.object.quaternion.copy(q.quat); m.update?.(dt, q, env); } for (const [q, m] of mslModels) if (!ms.has(q) || !q.alive) m.object.visible = false;
   for (const o of sim.ground.items) { let m = gModels.get(o); if (!m) { m = o.kind === 'truck' ? createTruck() : createBarge(); gModels.set(o, m); engine.objects.add(m.object); } m.object.visible = o.alive && o.pos.distanceToSquared(cam.position) < 1.4e8; if (!m.object.visible) continue; m.object.position.copy(o.pos); m.object.quaternion.copy(o.quat); m.update(dt, o); if (o.kind === 'truck' && dt > 0 && o.state !== 'air' && o.state !== 'fall' && o.pos.distanceToSquared(cam.position) < 4e6 && Math.random() < dt * 14) fx.puff?.(o.pos.x - o.vel.x * .3, o.pos.y - 4, o.pos.z - o.vel.z * .3, Math.random() * 3 - 1.5, 2, Math.random() * 3 - 1.5, 1.5, 1.6, 6, .42, o.state === 'limp' || o.shot ? .5 : .28, 1, .5); }
@@ -140,7 +141,23 @@ function camera(dt) {
   const jx = (Math.sin(t * 61) + Math.sin(t * 97.3)) * sh, jy = (Math.sin(t * 71.7) + Math.sin(t * 113)) * sh;
   if (view === 'cockpit') { _q.setFromEuler(_e.set(look.pitch + jy - (cockKind !== 'cessna' ? .045 : 0), -look.yaw + jx, 0)); cam.quaternion.copy(p.quat).multiply(_q); const e = cockpit?.eye || _v.set(0, 1, -4); cam.position.copy(p.pos).add(_v.copy(e).applyQuaternion(p.quat)); cam.fov = land ? (coarse ? 54 : 60) : 78; }
   else { const k = 1 - Math.exp(-dt * (view === 'chase' ? 5.5 : 9)); camQ.slerp(p.quat, k); const sz = p.kind === 'cessna' ? .72 : 1, far = view === 'far' ? 2.3 : 1; camD += (1 + boost * .16 - camD) * (1 - Math.exp(-dt * 2)); _q.setFromEuler(_e.set(look.pitch * 1.2 - .055, -look.yaw * 1.6, 0)); cam.quaternion.copy(camQ).multiply(_q); cam.position.copy(p.pos).add(_v.set(jx * 20, 3.4 * sz * far + jy * 20, 17.5 * sz * far * camD).applyQuaternion(cam.quaternion)); cam.fov = (land ? 56 : 74) + clamp((p.speed - 180) / 60, 0, 6) * (p.kind === 'cessna' ? 0 : 1); }
-  const g = world.heightAt(cam.position.x, cam.position.z) + 1.6; if (p.wet) seaCam(p); else if (cam.position.y < g) cam.position.y = g; lens(); cam.updateProjectionMatrix();
+  if (view !== 'cockpit' && sim.sea) hangBack(p, dt);
+  const g = world.heightAt(cam.position.x, cam.position.z) + 1.6; if (medium(p, dt)) seaCam(p); else if (cam.position.y < (p.wet ? 1 : g)) cam.position.y = p.wet ? 1 : g; lens(); cam.updateProjectionMatrix();
+}
+/** At the plunge the camera drops back for a moment to watch the splash, then hurries down after the Puffin. */
+const _q2 = new Q(), _m4 = new THREE.Matrix4(), UP = new V3(0, 1, 0), hang = { out: 9, side: 1, on: false, t: 0, p: new V3(), v: new V3(), prev: new V3() };
+function hangBack(p, dt) {
+  const c = cam.position; if (p.wet && !hang.on && sim.time - p.medT < .1 && !engine.under) { hang.on = true; hang.t = 0; hang.p.copy(hang.prev); hang.v.set(p.vel.x, 0, p.vel.z).multiplyScalar(.75); } if (!p.wet) hang.on = false;
+  if (!p.wet && engine.under && hang.out > 8) { hang.out = 0; hang.side = Math.random() < .5 ? -1 : 1; const h = Math.hypot(p.vel.x, p.vel.z) || 1, fx = p.vel.x / h, fz = p.vel.z / h; hang.p.set(p.pos.x - fx * 19 - fz * 7 * hang.side, 2.4, p.pos.z - fz * 19 + fx * 7 * hang.side); hang.v.set(fx * 13, .9, fz * 13); } if (p.wet) hang.out = 9;
+  if (hang.out < 1.9) { // breaking out: watch from just above the water, then chase
+    hang.out += dt; hang.v.multiplyScalar(Math.exp(-dt * .8)); hang.p.addScaledVector(hang.v, dt); const u = clamp((hang.out - .70) / 1.2, 0, 1), k = u * u * u * (u * (u * 6 - 15) + 10); _v.set(p.pos.x, p.pos.y * .72 + .6, p.pos.z); _m4.lookAt(hang.p, _v, UP); _q2.setFromRotationMatrix(_m4); cam.quaternion.copy(_q2.slerp(cam.quaternion, k)); c.lerpVectors(hang.p, c, k); }
+  if (hang.on) { hang.t += dt; hang.v.multiplyScalar(Math.exp(-dt * 3.4)); hang.p.addScaledVector(hang.v, dt); const lift = Math.sin(Math.min(hang.t / .95, 1) * Math.PI) * 1.2, ease = (a, b) => { const u = clamp((hang.t - a) / b, 0, 1); return u * u * (3 - 2 * u); }, k = ease(.62, .85), ky = ease(.50, .55); _v.copy(hang.p); _v.y = Math.max(_v.y, 2.6) + lift; { const y = _v.y + (Math.min(c.y, -1.2) - _v.y) * ky; c.lerpVectors(_v, c, k); c.y = y; } if (hang.t > 1.47) hang.on = false; }
+  hang.prev.copy(c);
+}
+/** Which side of the surface the camera is on. It follows the Puffin through a moment later, so the splash is seen from outside, and never sits half in and half out. */
+function medium(p, dt) {
+  const E = engine, was = !!E.under, y = cam.position.y, t = sim.time - p.medT; let now = was; if (!sim.sea) now = false; else if (p.wet) now = view === 'cockpit' ? y < 0 : was || y < .2 && t > .12 || t > 1.5; else now = was && view === 'cockpit' && y < 0 && t < .55;
+  if (now !== was) { E.under = now; E.reset = 2; E.wash = now ? .72 : .42; if (!now) { E.lens = 1; E.lensT = Math.random() * 9; } } else if (E.lens > 0) { E.lens = Math.max(0, E.lens - dt * .75); E.lensT += dt; } return now;
 }
 /** The camera changes sides with the Puffin: below the surface while it swims, and never inside rock. */
 const _cp = { x: 0, y: 0, z: 0 }, _cn = { x: 0, y: 0, z: 0 };
@@ -150,7 +167,7 @@ function seaCam(p) {
   _cp.x = c.x; _cp.y = c.y; _cp.z = c.z; B.push(_cp, 1.2, _cn); c.set(_cp.x, Math.min(_cp.y, TOP + .7), _cp.z);
 }
 /** See further from higher up. */
-function lens() { const y = cam.position.y; if (sim?.player?.wet) { cam.near = .5; cam.far = 1400; return; } cam.near = y > 12000 ? 4 : 2; cam.far = y > 12000 ? 420000 + 2.2 * y : 420000; }
+function lens() { const y = cam.position.y; if (engine.under) { cam.near = .5; cam.far = 1400; return; } cam.near = y > 12000 ? 4 : 2; cam.far = y > 12000 ? 420000 + 2.2 * y : 420000; }
 const VIEWS = ['cockpit', 'chase', 'far']; let truckHold = 0; const tPos = new V3(), tDir = new V3();
 /** Ride behind the truck that was fired last; goes back to the aircraft shortly after the bang. */
 function truckCam(dt) {
@@ -163,12 +180,12 @@ function truckCam(dt) {
 const TOUR = [[-123.19, 49.335, 760, 128], [-123.45, 48.405, 520, 62], [-123.33, 49.45, 1350, 150], [-122.95, 49.40, 1900, 225]];
 function frame(now) {
   requestAnimationFrame(frame); if (state === 'boot') return; const raw = now - last; last = now; let dt = clamp(raw / 1000, 0, .1);
-  if (state === 'menu') { menuT += dt; engine.sea.life.visible = false; const T = TOUR[Math.floor(menuT / 38) % TOUR.length], u = (menuT % 38), [x, z] = world.LL(T[0], T[1]), a = T[3] * Math.PI / 180; cam.fov = 50; lens(); cam.updateProjectionMatrix(); cam.position.set(x + Math.sin(a) * u * 52, T[2], z - Math.cos(a) * u * 52); cam.quaternion.setFromEuler(_e.set(-.10, -a - .12 + u * .004, .0)); if (u < dt * 2) engine.reset = 2; engine.render({ world, cam, dt }); }
+  if (state === 'menu') { menuT += dt; engine.sea.life.visible = false; engine.under = false; const T = TOUR[Math.floor(menuT / 38) % TOUR.length], u = (menuT % 38), [x, z] = world.LL(T[0], T[1]), a = T[3] * Math.PI / 180; cam.fov = 50; lens(); cam.updateProjectionMatrix(); cam.position.set(x + Math.sin(a) * u * 52, T[2], z - Math.cos(a) * u * 52); cam.quaternion.setFromEuler(_e.set(-.10, -a - .12 + u * .004, .0)); if (u < dt * 2) engine.reset = 2; engine.render({ world, cam, dt }); }
   else if (state === 'loading') { engine.render({ world, cam, dt }); readyFn?.(); }
   else if (state === 'play') {
     if (paused && !sim.coop) dt = 0; if (paused && sim.coop) sim.update(dt, {});
     if (!paused) { input.update(dt, sim); sim.update(dt, input.controls); if (sim.coop) for (let x = Math.min(raw / 1000 - dt, .4); x > .001; x -= .1) sim.update(Math.min(x, .1), input.controls); if (!ended) simT = sim.time; } const p = sim.player;
-    camera(dt || 1e-3); syncModels(dt); engine.wash = (engine.wash || 0) * Math.exp(-dt * 2.1); engine.sea.update(dt, sim, cam); env.sunColor.copy(engine.sunColor || env.sunColor); env.ambient.copy(engine.ambColor || env.ambient); if ((!paused || sim.coop) && !p.wet) fx.update(dt, sim, cam, env);
+    camera(dt || 1e-3); syncModels(dt); engine.wash = (engine.wash || 0) * Math.exp(-dt * 2.9); engine.sea.update(dt, sim, cam); engine.splash.update(dt, p); env.sunColor.copy(engine.sunColor || env.sunColor); env.ambient.copy(engine.ambColor || env.ambient); if ((!paused || sim.coop) && !engine.under) fx.update(dt, sim, cam, env);
     const inC = view === 'cockpit' && (p.alive || !!p.slide); if (cockpit) { cockpit.object.visible = inC; if (inC) { cockpit.object.quaternion.copy(p.quat); cockpit.object.position.copy(cockpit.eye).applyQuaternion(p.quat).negate(); cockpit.setLook?.(look.yaw, look.pitch); cockpit.update(dt, p, { canopy: sim.mission ? sim.mission.canopy : 1, sim, env }); } }
     if (!p.alive && !p.slide && view === 'cockpit') { view = 'far'; engine.reset = 2; } flash *= Math.exp(-dt * 2.2); engine.shadowObjs = view === 'truck' || p.agl < 700 && (view !== 'cockpit' || sim.ground.items.length > 0);
     engine.render({ world, cam, fx, dt, cockpit: inC, player: p, hit: Math.max(flash, p.alive ? clamp((.3 - p.health) * .8, 0, .25) : 0) });
@@ -184,12 +201,11 @@ let downCause = ''; function finishDown() { if (sim.mode === 'free') { ended = t
 (async () => {
   try {
     resize(); addEventListener('resize', resize); await world.init(p => { $('vb').style.width = p * 100 + '%'; }); applyTime(); landmarks = world.landmarks;
-    sim = new Sim(world); engine.sea = new Seascape(engine, world); engine.sea.attach(sim); fx = new Fx({ quality: engine.qn }); fx.attach(sim); audio.attach(sim); input = new Input($('game'), {}); input.setVisible(false);
+    sim = new Sim(world); engine.sea = new Seascape(engine, world); engine.sea.attach(sim); engine.splash = new Splash(engine); engine.splash.attach(sim); fx = new Fx({ quality: engine.qn }); fx.attach(sim); audio.attach(sim); input = new Input($('game'), {}); input.setVisible(false);
     input.on('camera', () => { if (state !== 'play') return; const o = sim.ground.last; if (view === 'truck') view = 'chase'; else if ((sim.kids || view === 'far') && o?.alive) { view = 'truck'; truckHold = 2; tPos.copy(o.pos); tDir.set(Math.sin(o.heading), 0, -Math.cos(o.heading)); cam.position.copy(o.pos).addScaledVector(tDir, -34).y += 13; } else view = sim.kids ? (view === 'chase' ? 'far' : 'chase') : VIEWS[(VIEWS.indexOf(view) + 1) % 3]; engine.reset = 2; camQ.copy(sim.player.quat); }).on('pause', pause).on('mute', () => { muted = !muted; audio.setMuted(muted); }).on('hud', () => { hud.enabled = !hud.enabled; hud.clear(); }).on('map', () => hud.cycleRadar());
     sim.on('thud', o => { for (let i = 0; i < 16; i++) { const a = i / 16 * 6.28; fx.puff?.(o.pos.x + Math.sin(a) * 5, o.pos.y - 4, o.pos.z + Math.cos(a) * 5, Math.sin(a) * 15, 3 + Math.random() * 4, Math.cos(a) * 15, 1.7, 2, 9, .45, .55, 2, .6); } });
     sim.on('scrape', (p, kind, k) => { const c = Math.cos(p.heading), s = Math.sin(p.heading), n = kind === 'water' ? 12 : 3; for (let i = 0; i < n * (k > 2 ? 4 : 1); i++) { const a = i & 1 ? 1 : -1, w = 1 + Math.random() * 4, b = Math.random() * 14 - 3, x = p.pos.x + c * a * w - s * b, z = p.pos.z + s * a * w + c * b, y = p.groundY + .6, o = (5 + Math.random() * 9) * Math.min(k + .3, 1.6);
       if (kind === 'water') { const u = Math.random(); fx.mist(x, y, z, c * a * o * (.5 + u) + p.vel.x * .55, (2 + Math.random() * 8) * Math.min(k + .25, 1.4), s * a * o * (.5 + u) + p.vel.z * .55, .6 + Math.random() * .8, .7, 3 + u * 2.5, 1); } else { fx.puff(x, y, z, c * a * o * .5 + p.vel.x * .2, 2 + Math.random() * 3, s * a * o * .5 + p.vel.z * .2, 2 + Math.random() * 1.6, 1.4, 7, .4, .5, 1.2, .5); if (Math.random() < .5) fx.impact(x, y, z, 'ground'); } } });
-    sim.on('splash', (at, s, k) => { if (k === 'animal') return; engine.wash = k === 'in' ? 1.15 : .8; engine.reset = 2; });
     sim.on('rebase', () => { camQ.copy(sim.player.quat); engine.reset = 2; });
     sim.on('hit', pl => { if (pl === sim.player) { flash = .8; } }); sim.on('playerDown', c => { downCause = { ground: 'You hit the ground.', water: 'You went into the water.', building: 'You hit a building.', ditched: 'You came down on the water in one piece. The pilot is safe.', belly: 'You slid to a stop on the belly. The pilot is safe.' }[c] || (typeof c === 'string' && c.includes(' ') ? c : 'You were shot down.'); });
     sim.on('missionEnd', r => { const res = r?.result || r, m = sim.mission; if (res === 'success') setTimeout(() => { if (state === 'play' && sim.mission === m) finish(true, m.reason || 'The escort is down and the bombers have turned for home.'); }, 3500); else if (sim.player.alive) finish(false, m?.reason || 'The bombers reached Vancouver.'); });
