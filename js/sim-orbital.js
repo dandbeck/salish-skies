@@ -10,11 +10,11 @@ const V3 = THREE.Vector3, D = Math.PI / 180, clamp = (v, a, b) => (v < a ? a : v
 /** Bolts leave both wingtip cannons together and meet on the target. Slow enough to watch, as in the films. `cone` is how far off the nose may be and still hit; `mount` is in body axes. */
 export const LASER = { speed: 620, rate: 4.5, life: 2.4, len: 30, cone: 1.7 * D, reach: 1400, mount: [5.62, -0.42, 1.2] };
 export const KINDS = {
-  sat:    { name: 'Dead satellite', r: 14, hp: 5,  boom: 1.5 },
-  rock:   { name: 'Space rock',     r: 18, hp: 7,  boom: 1.6 },
+  sat:    { name: 'Dead satellite', r: 14, hp: 4,  boom: 1.5 },
+  rock:   { name: 'Space rock',     r: 18, hp: 6,  boom: 1.6 },
   chip:   { name: 'Bit of rock',    r: 8,  hp: 2,  boom: 0.8 },
-  drone:  { name: 'Target drone',   r: 12, hp: 5,  boom: 1.3 },
-  saucer: { name: 'Flying saucer',  r: 23, hp: 24, boom: 2.6 },
+  drone:  { name: 'Target drone',   r: 12, hp: 4,  boom: 1.3 },
+  saucer: { name: 'Flying saucer',  r: 23, hp: 16, boom: 2.6 },
 };
 export const GROUPS = [['sat', 'rock', 'sat', 'sat'], ['drone', 'rock', 'drone', 'rock'], ['drone', 'drone', 'sat', 'drone', 'rock'], ['saucer', 'drone', 'drone']];
 const LOST = 6000, MAX_BOLTS = 32; let id = 1;

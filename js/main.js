@@ -115,7 +115,7 @@ async function begin(co) {
 }
 function launch() {
   clearModels(); const s = startOpts.spawn; if (s.onGround) s.y = world.heightAt(s.x, s.z); ended = extra = false; deathT = 0; flash = rumble = barrier = engine.wash = engine.lens = 0; engine.under = false; engine.splash.clear(); hang.on = false; hang.out = 9; wreck.clear(); supersonic = false; paused = false;
-  sim.start({ ...startOpts, spawn: { ...s } }); engine.laserLights(!!sim.orbital && !matchMedia('(prefers-reduced-motion:reduce)').matches); input.setAircraft(startOpts.aircraft); input.setKids(sim.kids); input.settings.mouse = cfg.control === 'mouse' && !coarse; input.settings.invertPitch = cfg.pitch === 'invert'; input.setVisible(true);
+  sim.start({ ...startOpts, spawn: { ...s } }); if (sim.orbital) { audio.prepare(); spaceT.prepare(); } engine.laserLights(!!sim.orbital && !matchMedia('(prefers-reduced-motion:reduce)').matches); input.setAircraft(startOpts.aircraft); input.setKids(sim.kids); input.settings.mouse = cfg.control === 'mouse' && !coarse; input.settings.invertPitch = cfg.pitch === 'invert'; input.setVisible(true);
   if (cockKind !== startOpts.aircraft) { if (cockpit) { engine.cockpitScene.remove(cockpit.object); cockpit.dispose?.(); } cockpit = createCockpit(startOpts.aircraft, { quality: engine.qn }); cockKind = startOpts.aircraft; engine.cockpitScene.add(cockpit.object); }
   view = !sim.kids && !(s.y > SPACE) && startOpts.aircraft !== 'puffin' && (startOpts.aircraft !== 'cessna' || s.onGround) ? 'cockpit' : 'chase'; truckHold = 0; camQ.copy(sim.player.quat); camD = 1; engine.reset = 2; audio.setPaused(false); audio.setMuted(muted); state = 'play'; $('veil').classList.add('off'); last = performance.now();
 }

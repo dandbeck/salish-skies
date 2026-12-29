@@ -141,10 +141,9 @@ export class Fx {
       const q = sim.player.pos, x = q.x + b.rel.x, y = q.y + b.rel.y, z = q.z + b.rel.z, K = this.u.uBolt.value, g = (life, s0, s1, r, G, B) => { const i = this.p(GLOW, x, y, z, 0, 0, 0, life, s0, s1, r * K, G * K, B * K, 1); this.fi[i] = 0; return i; };
       g(0.10, 3.4, 1.2, 15, 1.1, 0.4); g(0.05, 1.1, 0.5, 30, 17, 11); this.axis(g(0.07, 0.55, 0.2, 26, 5, 2), b.vel, 3.2);
     });
-    on('zap', (o, p, v) => { // white-hot splash, sparks thrown back the way the bolt came, a few drops that glow on
-      const K = this.u.uBolt.value, g = (life, s0, s1, r, G, B) => { this.fi[this.p(GLOW, p.x, p.y, p.z, 0, 0, 0, life, s0, s1, r * K, G * K, B * K, 1)] = 0; }, n = this._d.copy(v).normalize().negate(), a = n.x, b = n.y, c = n.z; g(0.09, 11, 5, 30, 20, 13); g(0.32, 15, 7, 12, 1.4, 0.5);
-      for (let i = 0; i < 20 * this.lod; i++) { const f = 18 + random() * 62, j = this.p(SPARK, p.x, p.y, p.z, a * f + rnd(38), b * f + rnd(38), c * f + rnd(38), 0.25 + random() * 0.6, 0.26, 0.07, 28 * K, (9 + random() * 9) * K, 4 * K, 1); this.sv[j] = 0.045; this.fi[j] = 0; }
-      for (let i = 0; i < 5 * this.lod; i++) { const j = this.p(GLOW, p.x, p.y, p.z, a * 9 + rnd(13), b * 9 + rnd(13), c * 9 + rnd(13), 0.7 + random() * 0.8, 1.7, 0.6, 11 * K, 3 * K, 0.6 * K, 1); this.fi[j] = 0; }
+    on('zap', (o, p, v) => { // white-hot splash, sparks thrown back the way the bolt came. Kept small: only a kill may look like an explosion
+      const K = this.u.uBolt.value, g = (life, s0, s1, r, G, B) => { this.fi[this.p(GLOW, p.x, p.y, p.z, 0, 0, 0, life, s0, s1, r * K, G * K, B * K, 1)] = 0; }, n = this._d.copy(v).normalize().negate(), a = n.x, b = n.y, c = n.z; g(0.07, 6, 3, 26, 15, 9); g(0.18, 8, 4, 8, 0.9, 0.3);
+      for (let i = 0; i < 12 * this.lod; i++) { const f = 18 + random() * 62, j = this.p(SPARK, p.x, p.y, p.z, a * f + rnd(38), b * f + rnd(38), c * f + rnd(38), 0.25 + random() * 0.6, 0.26, 0.07, 28 * K, (9 + random() * 9) * K, 4 * K, 1); this.sv[j] = 0.045; this.fi[j] = 0; }
     });
     on('spaceKill', (o) => this.burst(o.pos.x, o.pos.y, o.pos.z, KINDS[o.kind].boom, o.kind));
     return this;
@@ -283,7 +282,7 @@ export class Fx {
       const sv = this.sv[i]; B[w] = this.x[i] - C.x; B[w + 1] = this.y[i] - C.y; B[w + 2] = this.z[i] - C.z; B[w + 3] = s; B[w + 4] = this.ex[i] + this.vx[i] * sv; B[w + 5] = this.ey[i] + this.vy[i] * sv; B[w + 6] = this.ez[i] + this.vz[i] * sv; B[w + 7] = this.rot[i];
       B[w + 8] = this.r[i]; B[w + 9] = this.g[i]; B[w + 10] = this.b[i]; B[w + 11] = al; B[w + 12] = ht; B[w + 13] = ty; B[w + 14] = max(0.4, s * 0.7); B[w + 15] = sm ? t : 0; w += STRIDE;
     }
-    this.pm.geometry.instanceCount = n; this.pm.visible = n > 0; this.pm.position.copy(C); if (n) { this.pb.clearUpdateRanges(); this.pb.addUpdateRange(0, w); this.pb.needsUpdate = true; }
+    this.pm.geometry.instanceCount = n; this.pm.visible = n > 0 || !!(this.sim && this.sim.orbital); this.pm.position.copy(C); if (n) { this.pb.clearUpdateRanges(); this.pb.addUpdateRange(0, w); this.pb.needsUpdate = true; }
   }
   writeRibbons(C, dt) {
     const p = this.rp.array, d = this.rd.array, a = this.rw.array, G = this.rm.geometry, ix = G.index.array; let v = 0, w = 0; for (const r of this.rib) {
@@ -301,7 +300,7 @@ export class Fx {
   }
   writeBolts(sim, C) {
     const O = sim && sim.orbital, B = this.bb.array; let n = 0; if (O) for (const s of O.bolts) { if (n >= 64) break; const w = n * 8, q = sim.player.pos, V = s.vel.length(), L = min(BOLT.len, max(s.age, 0.016) * V) / V; B[w] = q.x - C.x + s.rel.x; B[w + 1] = q.y - C.y + s.rel.y; B[w + 2] = q.z - C.z + s.rel.z; B[w + 3] = clamp((BOLT.life - s.age) * 4); B[w + 4] = s.vel.x * L; B[w + 5] = s.vel.y * L; B[w + 6] = s.vel.z * L; B[w + 7] = 0; n++; }
-    this.bm.geometry.instanceCount = n; this.bm.visible = n > 0; this.bm.position.copy(C); if (n) { this.bb.clearUpdateRanges(); this.bb.addUpdateRange(0, n * 8); this.bb.needsUpdate = true; }
+    this.bm.geometry.instanceCount = n; this.bm.visible = !!O; this.bm.position.copy(C); if (n) { this.bb.clearUpdateRanges(); this.bb.addUpdateRange(0, n * 8); this.bb.needsUpdate = true; }
   }
   dispose() { for (const m of [this.pm, this.tm, this.bm, this.rm]) { m.geometry.dispose(); m.material.dispose(); } this.tex.dispose(); this.dummy.dispose(); }
 }

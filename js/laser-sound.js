@@ -39,11 +39,11 @@ export function blaster(sr, v = 0) {
   }
   return finish(L, R, send, sr, 0.4, 0.75);
 }
-/** A bolt landing: a hot spit of noise and a blow on hollow metal. */
+/** A bolt landing: a hot spit of noise and a tick on hollow metal. Light and short, with no bass, so that it cannot be taken for an explosion. */
 export function strike(sr, v = 0) {
   const n = Math.round(sr * 0.55), L = new Float32Array(n), R = new Float32Array(n), send = new Float32Array(n), w = noise(911 + v * 53), lp = lowpass(sr), k = [1, 0.88, 1.14][v % 3], M = [[317, 0.07], [523, 0.055], [871, 0.04], [1433, 0.028], [2210, 0.02]]; let ps = 0, pc = 0;
-  for (let i = 0; i < n; i++) { const t = i / sr, nz = lp(w(), 700 + 9000 * exp(-t / 0.03)) * exp(-t / 0.05) * 2.2, fz = (Math.random() < 90 * exp(-t / 0.12) / sr ? 1 : 0) * w() * 1.6; ps += TAU * (48 + 110 * exp(-t / 0.03)) / sr; pc += TAU * (140 + 2400 * (0.03 / (t + 0.03)) ** 2) * k / sr; let m = 0; for (const [f, d] of M) m += sin(TAU * f * k * t) * exp(-t / d); const x = nz + fz + m * 0.16 + sin(ps) * exp(-t / 0.07) * 0.9 + sin(pc) * exp(-t / 0.06) * 0.35; L[i] = x; R[i] = x * 0.92; send[i] = x * 0.5; }
-  return finish(L, R, send, sr, 0.4, 0.5);
+  for (let i = 0; i < n; i++) { const t = i / sr, nz = lp(w(), 700 + 9000 * exp(-t / 0.03)) * exp(-t / 0.05) * 2.2, fz = (Math.random() < 90 * exp(-t / 0.12) / sr ? 1 : 0) * w() * 1.6; ps += TAU * (48 + 110 * exp(-t / 0.03)) / sr; pc += TAU * (140 + 2400 * (0.03 / (t + 0.03)) ** 2) * k / sr; let m = 0; for (const [f, d] of M) m += sin(TAU * f * k * t) * exp(-t / d); const x = nz + fz + m * 0.16 + sin(ps) * exp(-t / 0.03) * 0.12 + sin(pc) * exp(-t / 0.06) * 0.35; L[i] = x; R[i] = x * 0.92; send[i] = x * 0.5; }
+  return finish(L, R, send, sr, 0.18, 0.35);
 }
 /** Something blows up: crack, a wall of noise closing down to a rumble, a very low push, bits rattling off. */
 export function blast(sr, v = 0) {

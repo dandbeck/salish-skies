@@ -63,6 +63,8 @@ function create(o) {
 /** Keeps one model per live target. */
 export class SpaceTargets {
   constructor() { this.m = new Map(); }
+  /** Shapes that take a moment to work out, made while loading instead of in the middle of a fight. */
+  prepare() { for (let i = 0; i < 3; i++) once('rock' + i, () => rock(i)); for (const [k, f] of [['sat', satellite], ['drone', drone], ['saucer', saucer], ['pilot', pilot], ['dome', dome]]) once(k, f); }
   sync(parent, orbital) {
     for (const [o, m] of this.m) if (!orbital || !orbital.items.includes(o)) { m.dispose(); this.m.delete(o); }
     if (orbital) for (const o of orbital.items) { let m = this.m.get(o); if (!m) { m = create(o); this.m.set(o, m); parent.add(m.object); } m.update(); }

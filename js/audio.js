@@ -52,7 +52,7 @@ export class GameAudio {
     this.sim = sim; this._canopy = -1;
     if (!sim || this._attached.has(sim) || !sim.on) return;
     this._attached.add(sim);
-    const on = (type, fn) => sim.on(type, (a, b, c) => { if (this.ctx && this.sim === sim && !this.paused) fn(a, b, c); });
+    const on = (type, fn) => sim.on(type, (a, b, c) => { if (this.ctx && this.sim === sim && !this.paused) try { fn(a, b, c); } catch (e) { console.error('sound:', type, e); } });      // events arrive in the middle of a simulation step: a broken sound must never stop it
     on('missile', (m) => this.launch(m));
     on('flare', (f) => this.flare(f && f.pos));
     on('explode', (pos, size, where) => this.explosion(pos, size, where));
@@ -67,7 +67,7 @@ export class GameAudio {
     on('breakup', (p) => { this.explosion(p.pos, 1.5, 'water'); this.splash(p.pos, 2, 'in'); for (let i = 0; i < 6; i++) this._burst({ f0: 1900 + Math.random() * 2400, f1: 500, q: 5, gain: 0.5, atk: 0.002, dur: 0.16 + Math.random() * 0.3, at: i * 0.09 + Math.random() * 0.06, pan: Math.random() - 0.5 }); }); on('liftoff', () => this._burst({ f0: 1200, f1: 2600, q: 0.5, gain: 0.3, atk: 0.05, dur: 0.6 }));
     on('skim', (p, V) => { this._thump(105, 38, 0.8, 0.35); this._skimT = 0; }); on('ping', () => this.ping()); on('spotted', () => { [660, 880, 1175].forEach((f, i) => this.blip(f, 0.28, 0.09, i * 0.09)); });
     on('weapon', () => this.blip(520, 0.04, 0.06)); on('thud', (o) => this.thud(o.pos)); on('launch', (o) => this.whee(o.pos)); on('truck', () => this.truckAway());
-    on('laser', (b, side) => { if (side > 0) this.pew(); }); on('zap', (o) => { const w = this._where(o.pos); if (this._ok('zap', 0.05)) this._play('strike', 0.42, w.pan, 0.94 + Math.random() * 0.12); }); on('spaceKill', (o) => this.spaceBoom(o));
+    on('laser', (b, side) => { if (side > 0) this.pew(); }); on('zap', (o) => { const w = this._where(o.pos); if (this._ok('zap', 0.05)) this._play('strike', 0.26, w.pan, 0.94 + Math.random() * 0.12); }); on('spaceKill', (o) => this.spaceBoom(o));
     on('message', (m) => { const x = m && m.text ? m.text : m; if (CLIPS[x]) this.warn(x, KID.test(x) ? 0.8 : 2.5, /inbound|Wave/.test(x)); });
     on('incoming', (b) => { if (b && sim.player && sim.player.kind !== 'cessna') this.warn('missile', 6); });
   }
@@ -415,6 +415,7 @@ export class GameAudio {
   truckAway() { if (!this.ctx || !this._ok('truck', 0.15)) return; this._thump(130, 50, 0.7, 0.18); for (const [f, t, d] of [[311, 0.06, 0.14], [392, 0.06, 0.14], [311, 0.26, 0.34], [392, 0.26, 0.34]]) this._thump(f, f, 0.17, d, t, 'sawtooth'); this._thump(60, 150, 0.35, 0.8, 0.15, 'sawtooth'); }
 
   /** Space battle samples (laser-sound.js), baked when a ship with lasers first flies. Vacuum carries no sound; call it the ship's own. */
+  prepare() { if (this.ctx) this._bank(); }
   _bank() {
     if (this._smp) return this._smp; const c = this.ctx, mk = ([l, r]) => { const b = c.createBuffer(2, l.length, c.sampleRate); b.getChannelData(0).set(l); b.getChannelData(1).set(r); return b; }, set = (f, n) => Array.from({ length: n }, (_, i) => mk(f(c.sampleRate, i)));
     return (this._smp = { blaster: set(blaster, 4), strike: set(strike, 3), blast: set(blast, 2) });
