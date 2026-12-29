@@ -361,7 +361,7 @@ export class Sim {
     if (this.warp > 1) this._cT = 1.5; else if (this._cT > 0) this._cT -= h;   // speeding down again with the stick held over must not snap the aircraft round
     if ((this.warp > 1 || this._cT > 0 && pitch < 0.2) && !q.onGround && !(q.auto && q.auto !== 'off')) { if (q.P.space && q.grip < 0.5) { pitch /= this.warp; roll /= this.warp; yaw = 0; } else { const o = this._calm(q, h, pitch, roll); pitch = o.p; roll = o.r; yaw = 0; } }
     if (this.kids && !q.onGround) { const k = this._kidFly(q, pitch, roll); pitch = k.p; roll = k.r; yaw = 0; }
-    const air = P.diver && !q.onGround && !q.float && !q.skim && q.throttle < 0.12 && q.speed > 40;      // the Puffin's air brakes open by themselves with the throttle closed
+    const air = P.diver && !q.onGround && !q.float && !q.skim && q.throttle < 0.12 && q.speed > 50;      // the Puffin's air brakes open by themselves with the throttle closed, and fold well before it stalls
     q.brake += ((brake || air ? 1 : 0) - q.brake) * Math.min(1, h * 5);
     if (!P.afterburner && !q.onGround) q.brake = 0;
     // gear and flaps
@@ -388,7 +388,7 @@ export class Sim {
     if (q.wet) { this._swim(q, h, pitch, roll, yaw); return; }
     if (q.skim) { this._skim(q, h, pitch, roll); return; }
     if (q.float) { this._afloat(q, h, pitch, roll, yaw, brake); return; }
-    if (P.diver && this.sea && q.agl < 10 && q.throttle < 0.4 && q.speed < SAFE.speed + 2 && pitch < 0.1 && this.world.isWater(q.pos.x, q.pos.z)) { q.holdG = -0.032 + Math.min(pitch, 0) * 0.045; pitch = 0; q.relP = Math.max(q.relP, 0.4); }     // slow, low and throttled back: it settles onto the water by itself
+    if (P.diver && this.sea && q.agl < 45 && q.throttle < 0.4 && q.speed < SAFE.speed + 2 && pitch < 0.1 && this.world.isWater(q.pos.x, q.pos.z)) { q.holdG = -clamp(q.agl * 0.20, 1.2, 6.5) / Math.max(q.speed, 30) + Math.min(pitch, 0) * 0.045; pitch = 0; q.relP = Math.max(q.relP, 0.4); }     // slow, low and throttled back: it glides down and rounds out onto the water by itself
     q.airT += h;
     stepPilot(q, h, pitch, roll, yaw);
     this._terrain(q, h, true);
