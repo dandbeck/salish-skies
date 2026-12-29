@@ -5,6 +5,7 @@ import { SKILL, makeAi, lookAhead, flyAi, thinkFighter, thinkCivil, gunAi } from
 import { Mission } from './sim-mission.js';
 import { WEAPONS, ORDER, fullStores } from './sim-weapons.js';
 import { initSpace, autopilot, AUTO, AUTO_NAME, SPACE } from './sim-space.js';
+import { Orbital } from './sim-orbital.js';
 import { Ground } from './sim-ground.js';
 import { Sea, stepSwim, stepFloat, TOP, SAFE, BROKE } from './sim-sea.js';
 
@@ -60,7 +61,7 @@ export class Sim {
     this._cb = {}; this._ev = []; for (let i = 0; i < 16; i++) this._ev.push(new V3()); this._evI = 0;
     this._lp = new V3(); this._tick = 0; this._locked = false; this._inc = false; this._waveT = -1; this._manualT = 0; this._tokT = 0; this._opts = null; this._occl = false; this._occlT = 0;
     this.stats = { terrain: 0, shotDown: 0 }; this.ground = new Ground(this); this.kids = false; this._droneT = 0; this._calls = 0;
-    this.coop = null; this.sea = null; this.player = this._free[0]; derive(this.player);
+    this.coop = null; this.sea = null; this.orbital = null; this.player = this._free[0]; derive(this.player);
   }
 
   on(type, cb) { (this._cb[type] || (this._cb[type] = [])).push(cb); return () => { const l = this._cb[type], i = l.indexOf(cb); if (i >= 0) l.splice(i, 1); }; }
@@ -86,6 +87,7 @@ export class Sim {
     if (o.mode === 'free' && this.player.pos.y < 15000) for (let i = 0; i < 4; i++) this._spawnCivil(i);
     if (o.mode === 'scramble') { this.mission = new Mission(this); this.mission.begin(); }
     if (this.coop) this.coop.begin(this);
+    this.orbital = this.player.P.laser ? new Orbital(this) : null;       // lasers, and targets once in space
     this.sea = this.player.P.diver && this.world.sea ? new Sea(this, this.world.sea) : null;
     if (this.sea && o.spawn?.wet) { const q = this.player; q.wet = true; q.pos.y = o.spawn.y; q.throttle = q.spool = 0.6; q.vel.multiplyScalar(0.25); derive(q); }
   }
@@ -244,7 +246,7 @@ export class Sim {
     // Substeps divide the frame exactly (<= 1/120 s player, <= 1/60 s everything else): no accumulator jitter.
     const n = Math.ceil(dt * 120 - 1e-6), m = Math.ceil(dt * 60 - 1e-6), h = dt / n, H = dt / m;
     for (let i = 0; i < n && (q.alive || q.slide); i++) this._stepPlayer(h, c);
-    if (q.P.space && q.alive && !q.slide) this._space(dt, c);
+    if (q.P.space && q.alive && !q.slide) { this._space(dt, c); if (this.orbital && q.alive) this.orbital.update(dt, c); }
     this._assign(dt);
     for (let i = 0; i < m; i++) {
       if (this.coop) this.coop.sub(H);
@@ -343,7 +345,7 @@ export class Sim {
     const q = this.player;
     if (q.auto !== 'off') c.throttle = q.throttle;
     if (q.heat > 1) { q.health -= (q.heat - 1) * dt * 0.12; this._emit('hot', q.heat); if (q.health <= 0) { this._damage(q, 1, q.pos.x, q.pos.y, q.pos.z, null); if (this._cb) this._emit('playerDown', 'It came down too steeply and burned up.'); return; } }
-    if (q.jumped) { q.jumped = false; this._emit('rebase', q.jump); }
+    if (q.jumped) { q.jumped = false; if (this.orbital && q.jump.psi) this.orbital.turn(-q.jump.psi); this._emit('rebase', q.jump); }
     if (!q.wasSpace && q.pos.y > SPACE) { q.wasSpace = true; this._emit('message', 'You are in space'); this._emit('space', 'karman'); } else if (q.pos.y < 60000) q.wasSpace = false;
   }
 

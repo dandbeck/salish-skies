@@ -70,7 +70,7 @@ const CSS = `
 .fi-pause{--x:0px}.fi-camera{--x:56px}.fi-gear{--x:112px}.fi-time{--x:168px}.fi-time svg{width:17px;height:17px}.fi-time span{font-size:12px}
 .fi.kids .fi-time{display:none}
 .fi.ga.smk .fi-fire{display:flex;--x:140px;--y:66px;width:64px;height:64px;background:rgba(12,22,30,.30);border-color:rgba(236,250,242,.38)}
-.fi.rv .fi-w:not(.fi-weapon){display:none}.fi.rv .fi-weapon{--x:64px;--y:0px;width:78px;height:64px}.fi.rv .fi-brake{--x:150px;--y:0px}
+.fi.rv .fi-w:not(.fi-weapon):not(.fi-fire){display:none}.fi.rv .fi-weapon{--x:68px;--y:98px;width:78px;height:58px}.fi.rv .fi-brake{--x:162px;--y:0px}
 .fi-thr{position:absolute;right:calc(var(--r) - 6px);bottom:var(--b);width:58px;height:min(52vh,236px)}
 .fi-thr i{position:absolute;left:18px;right:18px;top:0;bottom:0;border-radius:11px;background:rgba(12,22,30,.32);border:1px solid rgba(236,250,242,.38);overflow:hidden;pointer-events:none}
 .fi-thr i b{position:absolute;left:0;right:0;bottom:0;height:100%;transform-origin:50% 100%;background:linear-gradient(0deg,rgba(200,255,218,.30),rgba(200,255,218,.55))}
@@ -94,10 +94,10 @@ const CSS = `
  .fi.ga .fi-brake{--x:67px;--y:78px}
  .fi-thr{height:236px}
  .fi-camera{--x:0px;top:calc(var(--t) + 56px)}.fi-gear{--x:0px;top:calc(var(--t) + 112px)}.fi-time{--x:0px;top:calc(var(--t) + 168px)}
- .fi.ga.smk .fi-fire{--x:62px;--y:146px}.fi.rv .fi-brake{--x:67px;--y:78px}
+ .fi.ga.smk .fi-fire{--x:62px;--y:146px}.fi.rv .fi-brake{--x:78px;--y:168px}
 }
 @media (orientation:landscape) and (max-height:350px){
- .fi-fire{width:74px;height:74px}.fi-missile{--y:82px;--x:72px;width:54px;height:54px}.fi-flare{--x:146px}.fi-cycleTarget{--x:136px;--y:60px}.fi-brake{--x:206px}.fi-weapon{--x:136px;--y:114px;height:42px}
+ .fi-fire{width:74px;height:74px}.fi-missile{--y:82px;--x:72px;width:54px;height:54px}.fi-flare{--x:146px}.fi-cycleTarget{--x:136px;--y:60px}.fi-brake{--x:206px}.fi-weapon{--x:136px;--y:114px;height:42px}.fi.rv .fi-weapon{--y:84px;height:52px}
 }`;
 
 const STICK_R = 60;
@@ -155,9 +155,9 @@ export class Input {
   setAircraft(kind) {
     this.kind = kind || 'jet';
     this.armed = !['cessna', 'tutor', 'raven', 'puffin'].includes(this.kind);
-    this.burner = !['cessna', 'tutor', 'puffin'].includes(this.kind); this.auto = this.kind === 'raven'; this.sonar = this.kind === 'puffin'; this.smoke = this.kind === 'tutor' || this.sonar;
+    this.burner = !['cessna', 'tutor', 'puffin'].includes(this.kind); this.auto = this.laser = this.kind === 'raven'; this.sonar = this.kind === 'puffin'; this.smoke = this.kind === 'tutor' || this.sonar;
     for (const [c, on] of [['ga', !this.burner], ['smk', this.smoke], ['rv', this.auto]]) this.layer.classList.toggle(c, on);
-    this._fireIcon(); this._shown.wpn = ''; this._btn.weapon.lastChild.textContent = this.auto ? 'AUTO' : ''; this._btn.fire.lastChild.textContent = this.sonar ? 'SONAR' : this.smoke ? 'SMOKE' : '';
+    this._fireIcon(); this._shown.wpn = ''; this._shown.las = this._shown.fire = undefined; this._btn.fire.classList.remove('off'); this._btn.weapon.lastChild.textContent = this.auto ? 'AUTO' : ''; this._btn.fire.lastChild.textContent = this.sonar ? 'SONAR' : this.smoke ? 'SMOKE' : this.laser ? 'LASER' : '';
     this.releaseAll();
   }
 
@@ -433,6 +433,7 @@ export class Input {
   }
 
   // ---- gamepad ---------------------------------------------------------------------------------
+  get fireKey() { return this.isTouch ? 'the LASER button' : !this._padSeen ? 'Space' : this._padStd ? 'RT' : 'Button 1'; }
   /** Labels of the controls that fire and switch weapons, for whichever device is in use. */
   get weaponKeys() { return !this._padSeen ? ['M', 'Z'] : this._padStd ? [this._padPS ? '✕' : 'A', 'D-pad ↑'] : ['Button 2', 'Button 6']; }
   _pollPad(dt) {
@@ -524,7 +525,7 @@ export class Input {
       this.setThrottle(t);
     } else this._detent = 0;
     c.boost = this.burner && c.throttle > 0.995;                             // partial burner comes from throttle > 0.9
-    c.fire = (this.armed || this.smoke) && !!(a.fire || this._tFire || this._mFire || g.fire);
+    c.fire = (this.armed || this.smoke || this.laser) && !!(a.fire || this._tFire || this._mFire || g.fire);
     c.brake = !!(a.brake || this._tBrake || g.brake);
 
     if (this.isTouch) this._paint(sim, pl);
@@ -543,6 +544,7 @@ export class Input {
     const lk = sim.lock >= 1, wx = sim.warp || 1; if (d.warp !== wx) { d.warp = wx; this._btn.time.lastChild.textContent = '×' + wx; this._btn.time.classList.toggle('lk', wx > 1); }
     if (d.lk !== lk) { d.lk = lk; this._btn.missile.classList.toggle('lk', lk); }
     this._count('missile', pl.missiles); if (this.armed && pl.wpn && d.wpn !== pl.wpn) { d.wpn = pl.wpn; this._btn.weapon.lastChild.textContent = { ir: '9M', radar: '120', agm: '65', rkt: 'RKT', truck: 'TRK' }[pl.wpn]; } this._count('flare', pl.flares); if (this.armed) this._count('fire', pl.ammo); else if (this.smoke && !this.sonar && d.smk !== pl.smoke) { d.smk = pl.smoke; this._btn.fire.classList.toggle('lk', !!pl.smoke); this._btn.fire.classList.remove('off'); }
+    if (this.laser) { const off = !(sim.orbital && sim.orbital.up); if (d.las !== off) { d.las = off; this._btn.fire.classList.toggle('off', off); } }
     const fl = Math.round((pl.flaps || 0) * 100);
     if (d.flaps !== fl) { d.flaps = fl; this._btn.flaps.lastChild.textContent = fl + '%'; }
     const gd = pl.gear > 0.5;

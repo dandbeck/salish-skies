@@ -3,6 +3,7 @@
 // frame (the anchor IS the camera), and depth-tests itself against the opaque depth texture.
 import * as THREE from 'three';
 import { MOUNTS } from './aircraft.js';
+import { LASER as BOLT, KINDS } from './sim-orbital.js';
 
 const { min, max, sin, cos, sqrt, PI, random, exp } = Math, TAU = PI * 2, STRIDE = 16;
 const clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x), lerp = (a, b, t) => a + (b - a) * t, rnd = (a = 1, b = -a) => b + (a - b) * random();
@@ -78,10 +79,12 @@ const T_VS = `precision highp float; attribute vec4 a0, a1; uniform vec2 uPx; va
 void main(){ vec3 h = ( modelViewMatrix * vec4( a0.xyz, 1. ) ).xyz, t = h - mat3( modelViewMatrix ) * a1.xyz; float nz = -.5; vT = a1.w; vI = a0.w;
   if ( h.z > nz && t.z > nz ) { gl_Position = vec4( 2., 2., 2., 1. ); return; } if ( h.z > nz ) h = mix( t, h, ( nz - t.z ) / ( h.z - t.z ) ); if ( t.z > nz ) t = mix( h, t, ( nz - h.z ) / ( t.z - h.z ) );
   vec4 A = projectionMatrix * vec4( h, 1. ), B = projectionMatrix * vec4( t, 1. ); vec2 asp = vec2( uPx.y, 1. ), a = A.xy / A.w * asp, b = B.xy / B.w * asp, d = a - b; float l = length( d ); d = l > 1e-5 ? d / l : vec2( 1., 0. ); vec2 n = vec2( -d.y, d.x );
-  float u = position.x * .5 + .5; vec3 p = mix( t, h, u ); float P1 = projectionMatrix[1][1], w = max( .11 / max( -p.z, .5 ) * P1, uPx.x * P1 * 1.7 );
+  float u = position.x * .5 + .5; vec3 p = mix( t, h, u ); float P1 = projectionMatrix[1][1], w = vT > 1.5 ? max( .85 / max( -p.z, .5 ) * P1, uPx.x * P1 * 3.4 ) : max( .11 / max( -p.z, .5 ) * P1, uPx.x * P1 * 1.7 );
   vec2 q = mix( b, a, u ) + n * position.y * w + d * position.x * w; vQ = position.xy; vZ = -p.z; gl_Position = vec4( q / asp, 0., 1. ); }`;
 const T_FS = `precision highp float; varying vec2 vQ; varying float vZ; flat varying float vT, vI; ${DEPTH} uniform float uEm;
-void main(){ if ( sceneZ() < vZ ) discard; float y = abs( vQ.y ), u = vQ.x * .5 + .5, c = pow( max( 1. - y, 0. ), 2.2 ) * ( .12 + .88 * u * u ) * ( 1. - smoothstep( .93, 1., u ) );
+void main(){ if ( sceneZ() < vZ ) discard; if ( vT > 1.5 ) { // laser bolt: white-hot core in a red glow, rounded at both ends
+    float d = length( vec2( max( abs( vQ.x ) - .88, 0. ) / .12, vQ.y ) ), g = max( 1. - d, 0. ); gl_FragColor = vec4( ( vec3( 1., .035, .02 ) * pow( g, 1.5 ) * 13. + vec3( 1., .42, .30 ) * smoothstep( .64, .9, g ) * 13. ) * vI, 0. ); return; }
+  float y = abs( vQ.y ), u = vQ.x * .5 + .5, c = pow( max( 1. - y, 0. ), 2.2 ) * ( .12 + .88 * u * u ) * ( 1. - smoothstep( .93, 1., u ) );
   vec3 e = vT > .5 ? vec3( .35, 1., .28 ) : vec3( 1., .5, .14 ); gl_FragColor = vec4( ( e * c * 26. + vec3( 1., .9, .7 ) * pow( c, 3. ) * 26. ) * vI * uEm, 0. ); }`;
 
 export class Fx {
@@ -121,7 +124,25 @@ export class Fx {
     on('explode', (p, s, k) => this.explode(p.x, p.y, p.z, s || 1, k)); on('impact', (p, k) => this.impact(p.x, p.y, p.z, k)); on('hit', (pl, p) => { if (!p) return; const v = pl && pl.vel; this.hit(p.x, p.y, p.z, v ? v.x : 0, v ? v.y : 0, v ? v.z : 0); });
     on('touchdown', () => { const p = sim.player; if (!p) return; for (let i = 0; i < 12 * this.lod; i++) { const w = this._v.set(i & 1 ? 1.6 : -1.6, p.kind === 'cessna' ? -1.2 : -2, 2.4).applyQuaternion(p.quat).add(p.pos); this.puff(w.x, w.y, w.z, p.vel.x * 0.25 + rnd(2), 1 + random(), p.vel.z * 0.25 + rnd(2), 1.2 + random(), 0.4, 3.2, 0.7, 0.4, 1.6, 0.5); } });
     on('missile', (m) => { const o = m.owner && m.owner.vel; for (let i = 0; i < 5; i++) this.puff(m.pos.x + rnd(0.6), m.pos.y + rnd(0.6), m.pos.z + rnd(0.6), (o ? o.x : 0) * 0.6 + rnd(4), rnd(3), (o ? o.z : 0) * 0.6 + rnd(4), 0.9, 0.6, 3, 0.8, 0.4, 2.5); });
+    on('laser', (b) => { const q = sim.player.pos; this.fi[this.p(GLOW, q.x + b.rel.x, q.y + b.rel.y, q.z + b.rel.z, 0, 0, 0, 0.07, 1.7, 0.8, 26, 3, 2, 1)] = 0; });
+    on('zap', (o, p) => { this.fi[this.p(GLOW, p.x, p.y, p.z, 0, 0, 0, 0.14, 7, 3, 26, 7, 4, 1)] = 0; for (let i = 0; i < 8 * this.lod; i++) { const j = this.p(SPARK, p.x, p.y, p.z, rnd(45), rnd(45), rnd(45), 0.3 + random() * 0.5, 0.3, 0.08, 26, 11, 4, 1); this.sv[j] = 0.05; this.fi[j] = 0; } });
+    on('spaceKill', (o) => this.burst(o.pos.x, o.pos.y, o.pos.z, KINDS[o.kind].boom, o.kind));
     return this;
+  }
+  /** An explosion with no air round it: nothing slows down much, nothing falls, no smoke hangs about. */
+  burst(x, y, z, s, kind) {
+    const Q = this.lod, rock = kind === 'rock' || kind === 'chip', dir = () => { const a = random() * TAU, u = rnd(1), q = sqrt(1 - u * u); return [cos(a) * q, u, sin(a) * q]; }; let k;
+    this.fi[this.p(GLOW, x, y, z, 0, 0, 0, 0.22, 62 * s, 30 * s, 34, 25, 16, 1)] = 0; this.fi[this.p(GLOW, x, y, z, 0, 0, 0, 0.9, 40 * s, 14 * s, 7, 2.4, 0.7, 1)] = 0;
+    for (let i = 0; i < (rock ? 12 : 20) * Q; i++) { const d = dir(), v = (9 + random() * 26) * s, c = rock ? 0.3 : 0.12; k = this.p(SMOKE, x + d[0] * 2 * s, y + d[1] * 2 * s, z + d[2] * 2 * s, d[0] * v, d[1] * v, d[2] * v, 0.9 + random() * 1.1, 3 * s, (10 + random() * 6) * s, c, c * 0.95, c * 0.9, 0.85); this.dr[k] = 0.5; this.heat[k] = rock ? 0.8 : 1.15; this.hl[k] = 0.6 + random() * 0.6; this.fi[k] = 0.02; }
+    for (let i = 0; i < 46 * Q; i++) { const d = dir(), v = (35 + random() * 110) * sqrt(s); k = this.p(SPARK, x, y, z, d[0] * v, d[1] * v, d[2] * v, 0.8 + random() * 1.5, 0.5 * sqrt(s), 0.12, 28, 14, 5, 1); this.sv[k] = 0.05; this.fi[k] = 0; }
+    const C = { sat: [0.85, 0.6, 0.2], drone: [0.9, 0.2, 0.12], saucer: [0.6, 0.68, 0.72] }[kind] || [0.38, 0.33, 0.29];
+    for (let i = 0; i < 20 * Q; i++) { const d = dir(), v = 8 + random() * 34; k = this.p(CHUNK, x, y, z, d[0] * v, d[1] * v, d[2] * v, 2 + random() * 2.5, (0.5 + random() * 1.1) * s, 0.2, ...C, 1); this.rv[k] = rnd(9); this.fi[k] = 0; }
+  }
+  /** In space the camera, the player and the wreckage all race along together: whatever was alive last frame moves with the player. */
+  carry(p) {
+    const c = this.car || (this.car = { on: false, x: 0, y: 0, z: 0 }), on = !!(p && p.P && p.P.space && p.pos.y > 80000);
+    if (on && c.on) { const dx = p.pos.x - c.x, dy = p.pos.y - c.y, dz = p.pos.z - c.z; for (let q = 0; q < this.n; q++) { const i = this.order[q]; if (this.age[i] > 0) { this.x[i] += dx; this.y[i] += dy; this.z[i] += dz; } } }
+    c.on = on; if (on) { c.x = p.pos.x; c.y = p.pos.y; c.z = p.pos.z; }
   }
   hit(x, y, z, vx, vy, vz) {
     this.fi[this.p(GLOW, x, y, z, vx, vy, vz, 0.09, 2.2, 1, 24, 15, 6, 1)] = 0;
@@ -195,7 +216,7 @@ export class Fx {
   }
 
   update(dt, sim, camera, env) {
-    dt = min(dt, 0.1); this.frame++; this.imp = 0; sim = sim || this.sim; const C = camera.position, u = this.u, v = this._v, lod = this.lod; this.cam.copy(C);
+    dt = min(dt, 0.1); this.frame++; this.imp = 0; sim = sim || this.sim; this.carry(sim && sim.player); const C = camera.position, u = this.u, v = this._v, lod = this.lod; this.cam.copy(C);
     if (env) {
       if (env.sunColor) u.uSun.value.copy(env.sunColor); if (env.ambient) u.uAmb.value.copy(env.ambient); camera.updateMatrixWorld(); const m = camera.matrixWorldInverse.copy(camera.matrixWorld).invert(); if (env.sunDir) u.uSunV.value.copy(env.sunDir).transformDirection(m); u.uUpV.value.set(0, 1, 0).transformDirection(m);
       u.uEm.value = clamp(Math.pow((u.uSun.value.g * 0.3 + u.uAmb.value.g * 0.5) / 4, 0.8), 0.05, 1.2); if (env.fog && this.frame % 20 === 1) for (let i = 0; i < 64; i++) this.fogT[i] = clamp(1 - env.fog((i / 63) ** 2 * 40000));
@@ -252,6 +273,7 @@ export class Fx {
   }
   writeTracers(sim, C) {
     const b = sim && sim.bullets, B = this.tb.array; let n = 0; if (b) for (let i = 0; i < b.n && n < this.tn; i++) { const w = n * 8, ag = b.age ? b.age[i] : 1, k = 0.02 * min(1, ag / 0.02 + 0.15); B[w] = b.x[i] - C.x; B[w + 1] = b.y[i] - C.y; B[w + 2] = b.z[i] - C.z; B[w + 3] = clamp(2.2 - ag * 0.7, 0.35, 1); B[w + 4] = b.vx[i] * k; B[w + 5] = b.vy[i] * k; B[w + 6] = b.vz[i] * k; B[w + 7] = b.team ? b.team[i] : 0; n++; }
+    const O = sim && sim.orbital; if (O) for (const s of O.bolts) { if (n >= this.tn) break; const w = n * 8, q = sim.player.pos, V = s.vel.length(), L = min(BOLT.len, max(s.age, 0.012) * V) / V; B[w] = q.x - C.x + s.rel.x; B[w + 1] = q.y - C.y + s.rel.y; B[w + 2] = q.z - C.z + s.rel.z; B[w + 3] = clamp((BOLT.life - s.age) * 4); B[w + 4] = s.vel.x * L; B[w + 5] = s.vel.y * L; B[w + 6] = s.vel.z * L; B[w + 7] = 2; n++; }
     this.tm.geometry.instanceCount = n; this.tm.visible = n > 0; this.tm.position.copy(C); if (n) { this.tb.clearUpdateRanges(); this.tb.addUpdateRange(0, n * 8); this.tb.needsUpdate = true; }
   }
   dispose() { for (const m of [this.pm, this.tm, this.rm]) { m.geometry.dispose(); m.material.dispose(); } this.tex.dispose(); this.dummy.dispose(); }

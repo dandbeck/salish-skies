@@ -98,6 +98,7 @@ function build(kind, q) {
     if (T) { b.bone('stabR').paint('tb', rough).wing({ ...T, nu: 3, nv: 6, tip: 0.6 }).bone(0); }
     if (D.twin) { b.paint('s', rough).wing({ ...F, v1: 0.71, nu: 4, nv: 6, tip: 0.5 }); b.bone('rudR').wing({ ...F, u0: 0.03, u1: 0.95, v0: 0.72, v1: 1, nu: 1, nv: 2 }).bone(0); }
     if (D.tipMsl) { const w = wingPt(W1, 1, 0.3); b.flat('#d6d8d8', 0.4).box(w[0] + 0.05, w[1], w[2] + 0.35, 0.1, 0.09, 1.7); b.bone('m0R'); addMissile(b, w[0] + 0.19, w[1], w[2] + 0.35, 2.9, 0.065, { seg: lo ? 6 : 10 }); b.bone(0); }
+    if (orb) { const x = 5.62, y = -0.42; b.flat('#2b2e33', 0.4, 0.6).lathe([x, y, S(16.2)], [0, 0, -1], [[0, 0.03], [0.25, 0.15], [1.9, 0.15], [2.1, 0.085], [4.1, 0.065], [4.12, 0.1], [4.35, 0.1], [4.36, 0.02]], lo ? 7 : 12); b.flat('#c3211f', 0.45).lathe([x, y, S(15.4)], [0, 0, -1], [[0, 0.152], [0.01, 0.158], [0.3, 0.158], [0.31, 0.152]], lo ? 7 : 12); }   // laser cannons on the wingtips
     if (orb) { b.flat('#101113', 0.8); for (const [y, s] of [[-0.02, 1.35], [0.12, 1.7]]) b.lathe([sect(BB, s, 0.75, Z)[0] - 0.02, sect(BB, s, 0.75, Z)[1], S(s)], [0.7, 0.7, 0], [[0, 0.07], [0.035, 0.06], [0.036, 0.001]], 8); }   // thruster ports
     const wy = -gh + G[3], wx = G[0] + 0.1; b.bone('gearR').flat('#d9dcdc', 0.45, 0.2).cyl([G[0], G[1], S(G[2])], [wx, wy, S(G[2]) + 0.1], 0.075, 0.06, 7).cyl([G[0] - 0.1, G[1], S(G[2]) - 0.5], [wx - 0.02, wy + 0.4, S(G[2]) + 0.05], 0.035, 0.03, 5); b.wheel(wx + 0.12, wy, S(G[2]) + 0.1, G[3], G[4], lo ? 12 : 18); b.bone(0);
   });

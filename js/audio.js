@@ -66,6 +66,7 @@ export class GameAudio {
     on('breakup', (p) => { this.explosion(p.pos, 1.5, 'water'); this.splash(p.pos, 2, 'in'); for (let i = 0; i < 6; i++) this._burst({ f0: 1900 + Math.random() * 2400, f1: 500, q: 5, gain: 0.5, atk: 0.002, dur: 0.16 + Math.random() * 0.3, at: i * 0.09 + Math.random() * 0.06, pan: Math.random() - 0.5 }); }); on('liftoff', () => this._burst({ f0: 1200, f1: 2600, q: 0.5, gain: 0.3, atk: 0.05, dur: 0.6 }));
     on('skim', (p, V) => { this._thump(105, 38, 0.8, 0.35); this._skimT = 0; }); on('ping', () => this.ping()); on('spotted', () => { [660, 880, 1175].forEach((f, i) => this.blip(f, 0.28, 0.09, i * 0.09)); });
     on('weapon', () => this.blip(520, 0.04, 0.06)); on('thud', (o) => this.thud(o.pos)); on('launch', (o) => this.whee(o.pos)); on('truck', () => this.truckAway());
+    on('laser', (b, side) => { if (side > 0) this.pew(); }); on('zap', () => { if (this._ok('zap', 0.07)) this._burst({ f0: 2600, f1: 900, q: 3, gain: 0.22, dur: 0.09 }); }); on('spaceKill', (o) => this.spaceBoom(o));
     on('message', (m) => { const x = m && m.text ? m.text : m; if (CLIPS[x]) this.warn(x, KID.test(x) ? 0.8 : 2.5, /inbound|Wave/.test(x)); });
     on('incoming', (b) => { if (b && sim.player && sim.player.kind !== 'cessna') this.warn('missile', 6); });
   }
@@ -410,6 +411,18 @@ export class GameAudio {
   whee(pos) { if (!this.ctx || !this._ok('whee', 0.2)) return; const a = 1 / (1 + this._where(pos).d / 900); this._thump(420, 1500, 0.3 * a, 1.1, 0.05, 'triangle'); this._thump(1500, 300, 0.3 * a, 1.9, 1.15, 'triangle'); }
   /** Truck leaves the rack: clunk, horn, engine rev. */
   truckAway() { if (!this.ctx || !this._ok('truck', 0.15)) return; this._thump(130, 50, 0.7, 0.18); for (const [f, t, d] of [[311, 0.06, 0.14], [392, 0.06, 0.14], [311, 0.26, 0.34], [392, 0.26, 0.34]]) this._thump(f, f, 0.17, d, t, 'sawtooth'); this._thump(60, 150, 0.35, 0.8, 0.15, 'sawtooth'); }
+
+  /** One laser bolt: a ringing chirp that falls fast, like a hammer on a taut steel cable. Vacuum carries no sound; this is the ship's own. */
+  pew() {
+    if (!this.ctx || !this._ok('pew', 0.05)) return; const k = 0.94 + Math.random() * 0.12, c = this.ctx, t = c.currentTime, g = c.createGain(), f = this._filter('bandpass', 2600 * k, 0.9), pn = this._pan(); this._side = -(this._side || 1); if (pn.pan) pn.pan.value = 0.3 * this._side;
+    g.gain.value = 0; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.42, t + 0.003); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3); f.frequency.setValueAtTime(3400 * k, t); f.frequency.exponentialRampToValueAtTime(420, t + 0.24); f.connect(g).connect(pn).connect(this.bus); let last;
+    for (const [type, a, b, v] of [['sawtooth', 2300, 190, 0.8], ['square', 3150, 240, 0.35], ['sine', 1150, 95, 0.9]]) { const o = c.createOscillator(), m = c.createGain(); o.type = type; m.gain.value = v; o.frequency.setValueAtTime(a * k, t); o.frequency.exponentialRampToValueAtTime(b * k, t + 0.22); o.connect(m).connect(f); o.start(t); o.stop(t + 0.32); last = o; }
+    this._shots++; last.onended = () => { this._shots--; pn.disconnect(); };
+  }
+  spaceBoom(o) {
+    if (!this.ctx || !this._ok('sboom', 0.05)) return; const w = this._where(o.pos), s = o.r / 9, a = clamp(0.75 + 0.2 * s, 0.5, 1.2);
+    this._thump(105, 24, 1.1 * a, 0.8 + 0.3 * s); this._burst({ buf: this.brown, type: 'lowpass', f0: 3200, f1: 110, q: 0.5, gain: 1.2 * a, dur: 1.4 + 0.5 * s, pan: w.pan, rate: 0.9 }); this._burst({ f0: 2100, f1: 240, q: 0.4, gain: 0.5 * a, atk: 0.002, dur: 0.45, pan: w.pan }); this.blip(880, 0.07, 0.07); this.blip(1320, 0.12, 0.07, 0.08);
+  }
 
   impact(pos, where) {
     if (!this.ctx || !this._ok('impact', 0.09)) return;

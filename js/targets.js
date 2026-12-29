@@ -3,7 +3,7 @@ import * as THREE from 'three';
 
 const C = (h) => new THREE.Color(h);
 /** Join geometries into one with vertex colours. parts: [geometry, colour, x, y, z, rx, ry, rz] */
-function merge(parts) {
+export function merge(parts) {
   const P = [], N = [], K = []; const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1);
   for (const [g0, col, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0] of parts) {
     const g = (g0.index ? g0.toNonIndexed() : g0.clone()).applyMatrix4(m.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e.set(rx, ry, rz)), one)), c = C(col), p = g.attributes.position.array, n = g.attributes.normal.array;
@@ -11,7 +11,7 @@ function merge(parts) {
   }
   const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); o.setAttribute('color', new THREE.Float32BufferAttribute(K, 3)); o.computeBoundingSphere(); return o;
 }
-const box = (w, h, d) => new THREE.BoxGeometry(w, h, d), cyl = (r, h, n = 16, r2 = r) => new THREE.CylinderGeometry(r, r2, h, n);
+export const box = (w, h, d) => new THREE.BoxGeometry(w, h, d), cyl = (r, h, n = 16, r2 = r) => new THREE.CylinderGeometry(r, r2, h, n);
 /** Side profile [z, y] extruded across the width with rounded edges, centred on x = 0. */
 function slab(pts, w, bevel = 0.22) {
   const s = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y))), g = new THREE.ExtrudeGeometry(s, { depth: w - 2 * bevel, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3, curveSegments: 4, steps: 1 });

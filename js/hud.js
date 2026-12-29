@@ -156,7 +156,7 @@ export class Hud {
     this._layout(touch, ck);
     const L = this.L, col = ga ? WHITE : GREEN;
     const alive = p.alive !== false, soft = ga || !!p.P && !p.P.ammo, sp = alive && p.P && p.P.space ? (this._space ||= new SpaceHud(this)) : null, deep = sp && (p.far || p.pos.y > 60000);
-    this._tip = sp ? advice(sim, p, { auto: touch ? 'AUTO' : input && input.weaponKeys ? input.weaponKeys[1] : 'Z' }) : alive && p.P && p.P.diver ? seaTip(sim, p, touch) : '';
+    this._tip = sp ? advice(sim, p, { auto: touch ? 'AUTO' : input && input.weaponKeys ? input.weaponKeys[1] : 'Z', fire: input && input.fireKey || 'Space' }) : alive && p.P && p.P.diver ? seaTip(sim, p, touch) : '';
     if (p.wet) { (this._sea ||= new SeaHud(this)).draw(sim, p, dt, touch); if (!touch || !L.port) this._heading(p, sim, '#d6fbff', false, false); this._comms(sim, dt); const m = input && input.mouseStick; if (m && m.active) this._stick(m); return; }
 
     // Nose direction in world space from the quaternion
@@ -174,7 +174,7 @@ export class Hud {
     if (ck && !ga && alive) {                            // inside the Hornet only what the pilot would see: HUD, helmet, displays
       (this._hornet ||= new HornetHud(this)).draw(sim, p, combiner, dt, touch);
       if (deep) sp.map(p); else this._radar(sim, p, landmarks, ga, col, touch, dt); if (!touch) this._status(sim, p, soft, touch, col, input);   // same radar and stores as the outside views
-      if (sp) { sp.marks(p); sp.panel(sim, p, touch); } this._warp(sim);
+      if (sp) { sp.marks(p); sp.targets(sim, p); sp.panel(sim, p, touch); } this._warp(sim);
       if (sim.coop) this._wingman(p, sim.coop.wing);
       this._comms(sim, dt); this._hitMarks(dt, nose ? nx : L.cx, nose ? ny : L.cy);
       const ms = input && input.mouseStick; if (ms && ms.active) this._stick(ms);
@@ -191,7 +191,7 @@ export class Hud {
     if (!soft && !deep && alive) { this._contacts(sim, p, nose && glass, nx, ny); this._threat(sim, p); }
     else this._traffic(sim, p);
     if (deep) sp.map(p); else this._radar(sim, p, landmarks, ga, col, touch, dt);
-    this._status(sim, p, soft, touch, col, input); if (sp) { sp.marks(p); sp.panel(sim, p, touch); } this._warp(sim);
+    this._status(sim, p, soft, touch, col, input); if (sp) { sp.marks(p); sp.targets(sim, p); sp.panel(sim, p, touch); } this._warp(sim);
     if (alive) this._cues(sim, p, ga);
     this._comms(sim, dt);
     this._hitMarks(dt, nose ? nx : L.cx, nose ? ny : L.cy);

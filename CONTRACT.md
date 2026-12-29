@@ -93,6 +93,14 @@ Canopy motor whine + clunk/seal (air gets muffled as canopy closes), engine spoo
 - `controls.time = 1 | -1` asks for faster or slower time; `sim.warp` is what you got. `_warpMax()` decides, and refuses in co-op.
 - `Globe` loads `data/earth/` the first time the camera is above 5 km or 90 km out.
 
+## Lasers in space (js/sim-orbital.js, js/space-targets.js)
+- `PARAMS[kind].laser` turns it on; `sim.orbital` (an `Orbital`) exists only while such an aircraft is flown. The targets are not `sim.planes`, so guns, missiles, radar and `sim.target` know nothing about them.
+- Everything is held relative to the player (`rel`, metres, local axes), because in orbit it all does 7.7 km/s. Only the player's thrust and drag (`acc` less gravity) moves coasting things about. `turn(psi)` follows the axes when the map coordinates jump. `pos` is the world position, refreshed every frame.
+- A group arrives when `quiet`: above 100 km, engine off, normal time, autopilot not flying up or home. Speeding up time removes it, and the same group returns later. `GROUPS`, `KINDS` and `LASER` hold the numbers.
+- Bolts are objects with a travel time, not rays. `orbital.aim` is the target within `LASER.cone` of the nose; bolts fired then steer to it.
+- Events: `laser`(bolt, side -1|1) `zap`(target, pos) `spaceKill`(target).
+- `Fx.carry` moves live particles along with a space aircraft. Particles started during `sim.update` have age 0 and are left where they are.
+
 ## Under water (js/seabed.js, js/sim-sea.js, js/seascape.js, js/sealife.js, js/hud-sea.js)
 - `PARAMS[kind].diver` turns it on. `sim.sea` (a `Sea`: animals, sonar, log) exists only while a diver is flown, and only if the world has `world.sea` (a `Seabed`). Every other aircraft still ditches or crashes.
 - `player.wet` is the switch: `Sim._swim` flies it instead of `stepPilot`, the camera stays below the surface (`seaCam`), the HUD hands over to `SeaHud`, and `Engine.render` calls `renderSea`, which draws `seascape.scene` instead of the land, sky and clouds. Bloom, tone mapping and cockpit are shared (`finish`).

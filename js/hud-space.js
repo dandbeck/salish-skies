@@ -19,6 +19,7 @@ export function advice(sim, p, keys) {
     if (a === 'home') return p.burning ? 'Braking. Slowing down only a little drops the far side of your path into the air' : y > 125000 && !p.done ? 'Waiting for the right spot to brake, about half a lap before home. Speed up time to get there' : y > 120000 ? 'Coasting down to the air. Nothing to do yet' : p.speed > 2500 ? 'Belly first into the air. Squeezed air glows; that is what slows you down' : 'Gliding to Vancouver. You get the controls back soon';
     if (p.onGround) return `${keys.auto} lets the autopilot take off and fly to orbit. Or fly it yourself: full throttle, then pull up`;
     if (y < up) return p.fuel < 0.7 ? 'Jets only now. Fly to the runway and land' : `Climb above 10 km with full throttle to light the rocket, or ${keys.auto} for the autopilot`;
+    const T = sim.orbital; if (T && T.items.length && T.hits < 1 && o.pe > SPACE && !o.escape) return p.lasing ? '' : T.aim ? `On target. Hold ${keys.fire} to fire the lasers` : `Something to shoot at! Turn until the ring is on a target, then hold ${keys.fire}`;
     if (o.escape) return 'Too fast! You are leaving Earth for good unless you brake';
     if (o.pe > SPACE) return `In orbit: you fall round the Earth as fast as it curves away, so no engine is needed. ${keys.auto} for the autopilot home`;
     if (y > SPACE) return p.fuel > 0 ? 'In space, but this path comes back down. Burn forwards until LOWEST is above 100 km' : 'Out of rocket fuel and coming back down. Let the autopilot home hold the angle';
@@ -49,6 +50,7 @@ export class SpaceHud {
     }
     if (p.auto === 'home' && p.wait > 0 && !p.burning) rows.push(['BRAKE IN', clock(p.wait), AMBER]);
     if (on || p.auto === 'home') rows.push(['VANCOUVER', km(homeDistance(p)), WHITE]);
+    if (sim.orbital && sim.orbital.hits) rows.push(['TARGETS HIT', String(sim.orbital.hits), GREEN]);
     const bars = [['ROCKET FUEL', p.fuel, p.fuel < 0.15 ? AMBER : BLUE, on && !touch ? '+' + (deltaV(p) / 1000).toFixed(1) + ' km/s' : Math.round(p.fuel * 100) + '%']]; if (hot) bars.push(['HEAT', p.heat, p.heat > 0.8 ? RED : p.heat > 0.5 ? AMBER : GREEN, Math.round(p.heat * 100) + '%']);
     const title = p.P.orbiter ? AUTO_NAME[p.auto] || 'Manual' : p.burn > 0.05 ? 'Rocket lit' : p.pos.y > p.P.rocket.above ? 'Rocket ready' : 'Rocket: above 10 km', H = lh * (rows.length + 1.25) + bars.length * lh * 1.45 + 8;
     this.bottom = y - 6 + H; h._plate(x - 9, y - 6, w + 18, H, 7); let Y = y + lh * 0.5;
@@ -70,9 +72,25 @@ export class SpaceHud {
     h._text('HOME', x + Math.cos(ha) * re * 0.62, y + Math.sin(ha) * re * 0.62, Math.max(10, L.f1 * 0.8), '#ffe27a', 'center'); h._text('ONE LAP', x, y + 0, Math.max(9, L.f1 * 0.72), 'rgba(255,255,255,.55)', 'center');
   }
 
+  /** The laser sight, and a frame round everything there is to shoot at. */
+  targets(sim, p) {
+    const O = sim.orbital; if (!O || !O.up || sim.warp > 1 || p.alive === false) return; const h = this.h, c = h.ctx, L = h.L, u = L.u, a = p.ax, T = O.aim, R = T ? T.rel.length() : 1200, sight = h._pt(p.pos.x + a[6] * R, p.pos.y + a[7] * R, p.pos.z + a[8] * R), rx = h.sx, ry = h.sy; let seen = 0, near = null, ne = 9;
+    for (const o of O.items) {
+      const d = o.rel.length(), e = Math.acos(clamp((o.rel.x * a[6] + o.rel.y * a[7] + o.rel.z * a[8]) / d, -1, 1)); if (e < ne) { ne = e; near = o; }
+      if (!h._pt(o.pos.x, o.pos.y, o.pos.z) || !h._on(10)) continue; seen++; const x = h.sx, y = h.sy, s = clamp(o.r * 1.15 / d * h.focal, 9 * u, 90), k = s * 0.4, on = o === T, col = on ? RED : AMBER;
+      c.globalAlpha = on ? 1 : 0.75; c.beginPath(); for (let i = 0; i < 4; i++) { const X = i & 1 ? 1 : -1, Y = i & 2 ? 1 : -1; c.moveTo(x + X * s, y + Y * (s - k)); c.lineTo(x + X * s, y + Y * s); c.lineTo(x + X * (s - k), y + Y * s); } h._ink(col, on ? 2 : 1.4);
+      if (on) { const t = Math.min(y - s, sight ? ry - 28 * u : 1e9) - L.f1; h._text(o.name.toUpperCase(), x, t - L.f1 * 1.2, L.f1, col, 'center', true); h._text(d < 1000 ? Math.round(d / 10) * 10 + ' m' : km(d), x, t, L.f1, col, 'center'); }
+      if (o.hp < o.max) { c.beginPath(); c.moveTo(x - s, y + s + 7); c.lineTo(x + s, y + s + 7); h._ink('rgba(255,255,255,.25)', 2.5); c.beginPath(); c.moveTo(x - s, y + s + 7); c.lineTo(x - s + 2 * s * o.hp / o.max, y + s + 7); c.lineWidth = 2.5; c.strokeStyle = col; c.stroke(); } c.globalAlpha = 1;
+    }
+    if (!seen && near) { h._pt(near.pos.x, near.pos.y, near.pos.z); h._edgeArrow(AMBER, near.name.toUpperCase(), 1); }
+    if (!sight) return; const x = rx, y = ry, r = 17 * u, col = T ? RED : GREEN;      // four cannon marks closing on a ring
+    c.beginPath(); c.arc(x, y, r, 0, 7); for (const [X, Y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { c.moveTo(x + X * r * 0.55, y + Y * r * 0.55); c.lineTo(x + X * r * 1.6, y + Y * r * 1.6); } c.moveTo(x + 1.4, y); c.arc(x, y, 1.4, 0, 7); h._ink(col, T ? 2.2 : 1.6);
+  }
+
   /** Forwards and backwards along the path; the flight-path marker already sits on forwards. */
   marks(p) {
     if (p.grip > 0.4 || p.speed < 100) return; const h = this.h, c = h.ctx, L = h.L, v = p.vel, s = p.speed, r = 8 * L.u;
-    for (const k of [1, -1]) if (h._dir(k * v.x / s, k * v.y / s, k * v.z / s) && h._on(20)) { const x = h.sx, y = h.sy; c.beginPath(); c.arc(x, y, r, 0, 7); if (k > 0) { c.moveTo(x + 1.6, y); c.arc(x, y, 1.6, 0, 7); } else { const d = r * 0.7; c.moveTo(x - d, y - d); c.lineTo(x + d, y + d); c.moveTo(x + d, y - d); c.lineTo(x - d, y + d); } h._ink(k > 0 ? GREEN : AMBER, 1.7); h._text(k > 0 ? 'FORWARDS' : 'BACKWARDS', x, y + r + L.f1 * 0.9, L.f1 * 0.85, k > 0 ? GREEN : AMBER, 'center'); }
+    const under = p.P.laser && p.pos.y > SPACE && (v.x * p.ax[6] + v.y * p.ax[7] + v.z * p.ax[8]) / s > 0.9985;   // the laser sight sits there already
+    for (const k of under ? [-1] : [1, -1]) if (h._dir(k * v.x / s, k * v.y / s, k * v.z / s) && h._on(20)) { const x = h.sx, y = h.sy; c.beginPath(); c.arc(x, y, r, 0, 7); if (k > 0) { c.moveTo(x + 1.6, y); c.arc(x, y, 1.6, 0, 7); } else { const d = r * 0.7; c.moveTo(x - d, y - d); c.lineTo(x + d, y + d); c.moveTo(x + d, y - d); c.lineTo(x - d, y + d); } h._ink(k > 0 ? GREEN : AMBER, 1.7); h._text(k > 0 ? 'FORWARDS' : 'BACKWARDS', x, y + r + L.f1 * 0.9, L.f1 * 0.85, k > 0 ? GREEN : AMBER, 'center'); }
   }
 }
