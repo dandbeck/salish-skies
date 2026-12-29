@@ -4,7 +4,11 @@ import { clamp, smooth, wrapPi, setHPR, derive, G } from './sim-flight.js';
 
 const { sin, cos, min, max, abs, hypot, atan2, asin, exp, sqrt, random, PI } = Math, V3 = THREE.Vector3, TAU = PI * 2;
 export const TOP = -1.5;                                   // closest to the surface while swimming
-export const CRUISE = 44, SPRINT = 74, LEAP = 30;          // m/s; LEAP: slower than this it stays in the water
+export const CRUISE = 44, SPRINT = 74;                    // m/s
+/** Sea landing in realistic mode: faster than 200 km/h, steeper or more tilted than this and it breaks up. */
+export const SAFE = { speed: 56, sink: 5.5, roll: 0.42, pitch: -0.12 };
+export const BROKE = { speed: (v) => `You hit the water at ${v} km/h and the Puffin broke up. Touch down below 200 km/h.`, tilt: () => 'A wing dug in and the Puffin broke up. Keep the wings level when you touch down.', sink: () => 'You came down too steeply and the Puffin broke up. Level off just above the water.' };
+export const LIFTOFF = 42;                                 // m/s on the water before the wings will carry it
 
 /** One step under water. The craft goes where the nose points; let go and it levels its wings. sea: Sea, bed: Seabed. */
 export function stepSwim(p, h, pitch, roll, yaw, bed) {
@@ -28,6 +32,24 @@ export function stepSwim(p, h, pitch, roll, yaw, bed) {
   v.x += (a[6] * f - v.x) * side; v.y += (a[7] * f - v.y) * side; v.z += (a[8] * f - v.z) * side; const g = nf - f; v.x += a[6] * g; v.y += a[7] * g; v.z += a[8] * g;
   p.pos.x += v.x * h; p.pos.y += v.y * h; p.pos.z += v.z * h; p.accX = p.accY = p.accZ = 0; p.g += (1 + V * abs(q) / G * 0.4 - p.g) * k; p.aoa = p.slip = 0;
   p.surf.ail = s.r; p.surf.rud = s.y; p.surf.ele = s.p; derive(p);
+}
+
+/** One step afloat, like a flying boat. Slow, it sits deep and pushes a hill of water; past the hump it rises and skims, and the drag drops away.
+ *  easy gives a little more push. Returns true when it lifts off. */
+export function stepFloat(p, h, pitch, roll, yaw, brake, easy, water) {
+  const s = p.stick, k = 1 - exp(-h / 0.1); s.p += (pitch - s.p) * k; s.r += (roll - s.r) * k; s.y += (yaw - s.y) * k; s.nx = 0; p.float += h;
+  p.ab = 0; p.spool += (p.throttle - p.spool) * (1 - exp(-h / 0.5)); p.rpm = 0.35 + 0.65 * p.spool; p.stall = 0; p.gear = max(0, p.gear - h); p.gearDown = false; p.brake = 0; p.flaps += clamp(0.5 - p.flaps, -h, h) * 0.6;
+  let V = hypot(p.vel.x, p.vel.z); const t = p.spool, plane = smooth(V, 11, 24), hump = exp(-(((V - 13) / 6) ** 2));
+  let a = 7.8 * (easy ? 1.2 : 1) * t * t - (V > 0.05 ? 0.5 + V * 0.05 : 0) - 4.1 * hump * min(1, V / 6) - 0.0011 * V * V; if (t < 0.25) a -= 2.6 * plane; if (brake) a -= 5 * min(1, V / 4);
+  if (p.unport > 0) { p.unport -= h; if (V > 24) a = min(a, -(V - 21) * 2.6); }       // just surfaced: the water clinging to it takes the speed
+  V = max(0, V + a * h);
+  const turn = (s.r * 0.8 + s.y) * (V < 11 ? 0.10 + V * 0.045 : 0.60 * 11 / max(V, 11)); let hd = p.heading + turn * h;
+  const x = p.pos.x + sin(hd) * V * h, z = p.pos.z - cos(hd) * V * h, L = 7; if (water(x + sin(hd) * L, z - cos(hd) * L)) { p.pos.x = x; p.pos.z = z; } else { V *= exp(-h * 6); hd += (s.r || s.y || 0.4) * h * 0.5; }      // nose on the beach
+  const lift = smooth(V, 14, LIFTOFF + 4), bob = (sin(p.float * 1.3) * 0.13 + sin(p.float * 2.1 + 1) * 0.07) * (1 - plane) + sin(p.float * 9) * 0.05 * plane, rest = 0.22 + 0.55 * lift + bob;
+  p.skV += ((rest - p.pos.y) * 26 - p.skV * 5.2) * h; p.pos.y += p.skV * h; const y = p.vel; y.set(sin(hd) * V, p.skV, -cos(hd) * V);
+  const up = 0.02 + 0.10 * hump * t + 0.035 * plane + max(0, s.p) * 0.13 * smooth(V, 22, 40) + clamp(p.skV, -4, 9) * 0.05 * min(1, p.unport > 0 ? 1.6 : 0.4) + sin(p.float * 1.1) * 0.012 * (1 - plane), g = 1 - exp(-h * 4.5); setHPR(p.quat, hd, p.pitch + (up - p.pitch) * g, p.roll + (s.r * 0.13 * plane + sin(p.float * 0.9) * 0.02 * (1 - plane) - p.roll) * g); derive(p);
+  p.surf.ail = s.r; p.surf.rud = s.y; p.surf.ele = s.p; p.g += (1 - p.g) * k; p.aoa = p.slip = 0; p.accX = p.accY = p.accZ = 0; p.agl = max(0, p.pos.y); p.groundY = 0;
+  return p.unport <= 0 && (V > LIFTOFF && pitch > 0.12 || V > LIFTOFF + 14);
 }
 
 /* ---------- animals ---------- */

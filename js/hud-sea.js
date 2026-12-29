@@ -1,12 +1,17 @@
 // What you see on the glass under water: depth, speed, a sonar with the animals on it, their names, and the log of what you have met.
-import { KINDS } from './sim-sea.js';
+import { SAFE, LIFTOFF } from './sim-sea.js';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), FOAM = '#d6fbff', GOLD = '#ffd97a', KEY = { orca: 'ORCAS', humpback: 'HUMPBACKS', blue: 'BLUE WHALE', dolphin: 'DOLPHINS', shark: 'SHARKS', turtle: 'TURTLE', ray: 'MANTA RAYS', octopus: 'OCTOPUS', jelly: 'JELLYFISH' };
 
 /** One line of help for the Puffin, or ''. */
 export function seaTip(sim, p, touch) {
-  if (!sim.sea || p.onGround) return ''; const t = sim._seaTips || (sim._seaTips = { in: 0, out: 0 });
-  if (!p.wet) { if (t.in) t.left = true; const W = sim.world; return !t.in && sim.time < 90 && W.isWater(p.pos.x + p.vel.x * 3, p.pos.z + p.vel.z * 3) ? 'The Puffin can swim. Fly straight into the water' : ''; }
-  t.in ||= sim.time; const s = sim.time - t.in; return s < 9 ? (touch ? 'Tap the sonar button to call the whales' : 'Press SPACE to call the whales') : s > 14 && s < 23 && !t.left ? 'To fly again: go fast and pull up through the surface' : '';
+  if (!sim.sea || p.onGround) return ''; const t = sim._seaTips || (sim._seaTips = { in: 0, up: 0, fl: 0 }), wasIn = t.in > 0;
+  if (p.float) { t.last = sim.time; if (!t.on) { t.on = true; t.fl++; } return t.fl < 4 || p.speed < 1 ? (p.speed > LIFTOFF ? 'Pull up gently to fly' : 'Full throttle, then pull up at 82 kt to fly. Push down to dive') : ''; } t.on = false;
+  if (!p.wet) {
+    const W = sim.world, sea = W.isWater(p.pos.x + p.vel.x * 3, p.pos.z + p.vel.z * 3); if (!sea) return '';
+    if (sim.real) { if (p.pos.y < 130 && !(p.vel.y > 1) && !(sim.time - t.last < 14)) return p.speed > SAFE.speed ? 'Too fast to touch down. Close the throttle and get below 108 kt (200 km/h)' : 'Good speed. Wings level, and let it settle onto the water'; return !wasIn && sim.time < 90 ? 'Land on the water below 108 kt (200 km/h), slow down, then push under' : ''; }
+    return !wasIn && sim.time < 90 ? 'The Puffin can swim. Fly straight into the water' : '';
+  }
+  t.in ||= sim.time; const s = sim.time - t.in; return s < 9 ? (touch ? 'Tap the sonar button to call the whales' : 'Press SPACE to call the whales') : s > 14 && s < 23 && !t.fl ? 'To fly again, come up to the surface and take off' : '';
 }
 
 export class SeaHud {

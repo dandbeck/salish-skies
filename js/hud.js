@@ -563,7 +563,7 @@ export class Hud {
     if (!p.onGround && p.gear < 0.5 || ga && !p.onGround) {
       if (vy < -3 && agl / -vy < (ga ? 3 : 4.5) && (!ga || vy < -6)) pull = true;
       else if (W && W.heightAt && p.speed > 60) { const t = 4, X = p.pos.x + p.vel.x * t, Z = p.pos.z + p.vel.z * t; if (W.heightAt(X, Z) > p.pos.y + vy * t + 5) pull = true; }
-      if (pull && p.P && p.P.diver && W.isWater && W.isWater(p.pos.x + p.vel.x * 2.5, p.pos.z + p.vel.z * 2.5)) pull = false;   // the Puffin is allowed to
+      if (p.float) pull = false; if (pull && p.P && p.P.diver && !(sim.real && p.speed > 56) && W.isWater && W.isWater(p.pos.x + p.vel.x * 2.5, p.pos.z + p.vel.z * 2.5)) pull = false;   // the Puffin is allowed to
     }
     this.pull = pull; if (pull && fast) this._text('PULL UP', cx, y, L.f3 * 1.2, RED, 'center'); if (pull) y += L.f3 * 1.4;
     if (p.stall > 0.5 && !p.onGround) { if (fast) this._text('STALL', cx, y, L.f3 * 1.1, AMBER, 'center'); y += L.f3 * 1.3; }

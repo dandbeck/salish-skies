@@ -102,6 +102,11 @@ Canopy motor whine + clunk/seal (air gets muffled as canopy closes), engine spoo
 - Colours under water use their own units: exposure is fixed at 1 there, and `TIME` in seascape.js sets the light for each time of day.
 
 ## Splashes (js/splash.js)
-- A flat, fast landing sets `player.skim` (seconds so far): `Sim._skim` ploughs along the surface, slowing with the square of speed, then calls `_dive`. Pulling up skips off again. Steep or slow landings dive at once. `inV` and `inA` hold the speed and angle of the entry; events `skim`(plane, speed) and `skimEnd`(plane, skippedOff).
+- In easy mode a flat, fast landing sets `player.skim` (seconds so far): `Sim._skim` ploughs along the surface, slowing with the square of speed, then calls `_dive`. Pulling up skips off again. Steep or slow landings dive at once. `inV` and `inA` hold the speed and angle of the entry; events `skim`(plane, speed) and `skimEnd`(plane, skippedOff).
 - `engine.under` says which side of the surface the CAMERA is on; `player.wet` is the craft. They differ for a moment on purpose: `hangBack` in main.js holds the camera to watch the splash, `medium` decides the change.
 - Waves: a 112 m square of the wave equation on the GPU (`WAVES`), following the splash, read by the sea shaders on both sides through `ripple()`. Sheets: one mesh whose points are parcels launched over time in free fall (`SHEET_VS`). Droplets, mist and bubbles: launched once from the CPU, moved in the vertex shader. The air pocket opens and closes slice by slice. All of it is idle when the water has been left alone for 9 seconds.
+
+## Afloat (stepFloat in js/sim-sea.js, js/wreck.js)
+- `player.float` (seconds afloat) is the third state besides flying and `wet`. The Puffin gets there by landing gently (within `SAFE`) or by surfacing (`_float(q, up)`, which also sheds its speed through `unport`). It leaves by lifting off at `LIFTOFF` with the stick back, or by holding the stick forward when slow (`_dive`).
+- `start({realSea: true})` sets `sim.real`: any contact outside `SAFE` ends in `_breakUp` (event `breakup`(plane)), and diving needs under 26 m/s. In easy mode nothing about the water can hurt it.
+- The Puffin's air brakes open by themselves with the throttle closed; without them it cannot slow down enough to land.
