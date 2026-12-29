@@ -43,10 +43,11 @@ function saucer() {
 const dome = () => { const g = new THREE.SphereGeometry(4.7, 32, 14, 0, 2 * PI, 0, PI / 2); g.scale(1, 0.8, 1); g.translate(0, 2, 0); return g; };
 const pilot = () => merge([[new THREE.SphereGeometry(1.35, 18, 14), '#58d13a', 0, 3.7, 0], [cyl(0.7, 1.6, 12, 1.0), '#3f9e2a', 0, 2.3, 0], ...[-1, 1].flatMap((s) => [[new THREE.SphereGeometry(0.42, 12, 10), '#0a0d0a', s * 0.55, 3.9, 1.05], [cyl(0.06, 1.1, 6), '#3f9e2a', s * 0.6, 5.1, 0, 0, 0, -s * 0.3], [new THREE.SphereGeometry(0.2, 8, 6), '#ffe45e', s * 0.77, 5.6, 0]])]);
 
-/** Lit by the sun, plus a little light of its own so that nothing vanishes on the night side, and a red flush when a bolt lands. */
+/** Lit by the sun, plus a little light of its own so that nothing vanishes on the night side, and a molten patch where a bolt landed. */
 function paint(rough, metal) {
-  const m = new THREE.MeshStandardMaterial({ color: '#b4b4b4', vertexColors: true, roughness: rough, metalness: metal }), hot = { value: 0 };
-  m.onBeforeCompile = (s) => { s.uniforms.uHot = hot; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uHot;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * .10 + vec3( 9., 1.6, .7 ) * uHot;'); }; m.customProgramCacheKey = () => 'orbital'; m.hot = hot; return m;
+  const m = new THREE.MeshStandardMaterial({ color: '#b4b4b4', vertexColors: true, roughness: rough, metalness: metal }), hot = { value: 0 }, at = { value: new THREE.Vector4(0, 0, 0, 1) };
+  m.onBeforeCompile = (s) => { s.uniforms.uHot = hot; s.uniforms.uAt = at; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOff;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOff = mat3( modelMatrix ) * position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uHot; uniform vec4 uAt; varying vec3 vOff;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * .10 + ( vec3( 14., 2.2, .5 ) * exp( -dot( vOff - uAt.xyz, vOff - uAt.xyz ) / ( uAt.w * uAt.w ) ) * uHot + vec3( 16., 9., 4. ) * exp( -dot( vOff - uAt.xyz, vOff - uAt.xyz ) / ( uAt.w * uAt.w * .16 ) ) * uHot * uHot );'); }; m.customProgramCacheKey = () => 'orbital'; m.hot = hot; m.at = at; return m;
 }
 function create(o) {
   const g = new THREE.Group(), k = o.kind, m = paint(...({ sat: [0.38, 0.35], drone: [0.5, 0.05], saucer: [0.26, 0.75] }[k] || [0.95, 0])), own = [m], add = (ge, ma) => { const e = new THREE.Mesh(ge, ma); g.add(e); return e; }; let tick = null;
@@ -57,7 +58,7 @@ function create(o) {
     for (let i = 0; i < 12; i++) { const a = i / 12 * 2 * PI, b = new THREE.MeshBasicMaterial({ toneMapped: false }); own.push(b); const e = add(once('lamp', () => new THREE.SphereGeometry(0.95, 10, 8)), b); e.position.set(Math.cos(a) * 11.6, -0.72, Math.sin(a) * 11.6); L.push(b); }
     tick = (t) => L.forEach((b, i) => { const v = 0.4 + 7 * Math.max(0, Math.sin(t * 7 - i * PI / 3)) ** 3; b.color.setRGB(v * (i & 1 ? 1 : 0.15), v * 0.85, v * (i & 1 ? 0.2 : 1)); });
   } else add(once('rock' + o.seed % 3, () => rock(o.seed % 3)), m).scale.setScalar(o.r * 0.95);
-  return { object: g, update() { g.position.copy(o.pos); g.quaternion.copy(o.quat); m.hot.value = o.hot; tick?.(o.t); }, dispose() { for (const x of own) x.dispose(); g.removeFromParent(); } };
+  return { object: g, update() { g.position.copy(o.pos); g.quaternion.copy(o.quat); m.hot.value = o.hot; m.at.value.set(o.mark.x, o.mark.y, o.mark.z, o.r * 0.42); tick?.(o.t); }, dispose() { for (const x of own) x.dispose(); g.removeFromParent(); } };
 }
 /** Keeps one model per live target. */
 export class SpaceTargets {

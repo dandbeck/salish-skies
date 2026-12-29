@@ -79,13 +79,25 @@ const T_VS = `precision highp float; attribute vec4 a0, a1; uniform vec2 uPx; va
 void main(){ vec3 h = ( modelViewMatrix * vec4( a0.xyz, 1. ) ).xyz, t = h - mat3( modelViewMatrix ) * a1.xyz; float nz = -.5; vT = a1.w; vI = a0.w;
   if ( h.z > nz && t.z > nz ) { gl_Position = vec4( 2., 2., 2., 1. ); return; } if ( h.z > nz ) h = mix( t, h, ( nz - t.z ) / ( h.z - t.z ) ); if ( t.z > nz ) t = mix( h, t, ( nz - h.z ) / ( t.z - h.z ) );
   vec4 A = projectionMatrix * vec4( h, 1. ), B = projectionMatrix * vec4( t, 1. ); vec2 asp = vec2( uPx.y, 1. ), a = A.xy / A.w * asp, b = B.xy / B.w * asp, d = a - b; float l = length( d ); d = l > 1e-5 ? d / l : vec2( 1., 0. ); vec2 n = vec2( -d.y, d.x );
-  float u = position.x * .5 + .5; vec3 p = mix( t, h, u ); float P1 = projectionMatrix[1][1], w = vT > 1.5 ? max( .85 / max( -p.z, .5 ) * P1, uPx.x * P1 * 3.4 ) : max( .11 / max( -p.z, .5 ) * P1, uPx.x * P1 * 1.7 );
+  float u = position.x * .5 + .5; vec3 p = mix( t, h, u ); float P1 = projectionMatrix[1][1], w = max( .11 / max( -p.z, .5 ) * P1, uPx.x * P1 * 1.7 );
   vec2 q = mix( b, a, u ) + n * position.y * w + d * position.x * w; vQ = position.xy; vZ = -p.z; gl_Position = vec4( q / asp, 0., 1. ); }`;
 const T_FS = `precision highp float; varying vec2 vQ; varying float vZ; flat varying float vT, vI; ${DEPTH} uniform float uEm;
-void main(){ if ( sceneZ() < vZ ) discard; if ( vT > 1.5 ) { // laser bolt: white-hot core in a red glow, rounded at both ends
-    float d = length( vec2( max( abs( vQ.x ) - .88, 0. ) / .12, vQ.y ) ), g = max( 1. - d, 0. ); gl_FragColor = vec4( ( vec3( 1., .035, .02 ) * pow( g, 1.5 ) * 13. + vec3( 1., .42, .30 ) * smoothstep( .64, .9, g ) * 13. ) * vI, 0. ); return; }
-  float y = abs( vQ.y ), u = vQ.x * .5 + .5, c = pow( max( 1. - y, 0. ), 2.2 ) * ( .12 + .88 * u * u ) * ( 1. - smoothstep( .93, 1., u ) );
+void main(){ if ( sceneZ() < vZ ) discard; float y = abs( vQ.y ), u = vQ.x * .5 + .5, c = pow( max( 1. - y, 0. ), 2.2 ) * ( .12 + .88 * u * u ) * ( 1. - smoothstep( .93, 1., u ) );
   vec3 e = vT > .5 ? vec3( .35, 1., .28 ) : vec3( 1., .5, .14 ); gl_FragColor = vec4( ( e * c * 26. + vec3( 1., .9, .7 ) * pow( c, 3. ) * 26. ) * vI * uEm, 0. ); }`;
+
+// Laser bolts: a tapered capsule worked out in screen space, so that the ends stay round from any angle. A white-hot thread, a red
+// body, and a wide faint glow that the bloom picks up. a0 = head, brightness; a1 = head minus tail, variation.
+const B_VS = `precision highp float; attribute vec4 a0, a1; uniform vec2 uPx; varying vec2 vP; flat varying vec4 vR; flat varying vec3 vK;
+void main(){ vec3 h = ( modelViewMatrix * vec4( a0.xyz, 1. ) ).xyz, t = h - mat3( modelViewMatrix ) * a1.xyz; float nz = -.6;
+  if ( h.z > nz && t.z > nz ) { gl_Position = vec4( 2., 2., 2., 1. ); return; } if ( h.z > nz ) h = mix( t, h, ( nz - t.z ) / ( h.z - t.z ) ); if ( t.z > nz ) t = mix( h, t, ( nz - h.z ) / ( t.z - h.z ) );
+  vec4 A = projectionMatrix * vec4( h, 1. ), B = projectionMatrix * vec4( t, 1. ); vec2 asp = vec2( uPx.y, 1. ), a = A.xy / A.w * asp, b = B.xy / B.w * asp, d = a - b; float l = length( d ); d = l > 1e-5 ? d / l : vec2( 1., 0. );
+  float P1 = projectionMatrix[1][1], px = uPx.x * P1; vec2 r = clamp( vec2( .175 ) / vec2( -t.z, -h.z ) * P1, vec2( px * 1.1 ), vec2( .035 ) ); float G = 12. * max( r.x, r.y );
+  vec2 q = ( position.x < 0. ? b - d * G : a + d * G ) + vec2( -d.y, d.x ) * position.y * G; vP = vec2( dot( q - b, d ), position.y * G ); vR = vec4( r, -1. / t.z, -1. / h.z ); vK = vec3( l, G, a0.w ); gl_Position = vec4( q / asp, 0., 1. ); }`;
+const B_FS = `precision highp float; varying vec2 vP; flat varying vec4 vR; flat varying vec3 vK; ${DEPTH} uniform float uBolt;
+void main(){ float l = max( vK.x, 1e-5 ), t = clamp( vP.x / l, 0., 1. ); if ( sceneZ() < 1. / mix( vR.z, vR.w, t ) ) discard;
+  float o = length( vec2( vP.x - t * l, vP.y ) ), x = o / ( mix( vR.x, vR.y, t ) * mix( .35, 1., smoothstep( 0., .55, t ) ) ), x2 = x * x, w = 1. - smoothstep( .25, 1., o / vK.y ); if ( w <= 0. ) discard;
+  vec3 c = vec3( 1., .66, .46 ) * exp( -x2 * 1.15 ) * 15. + vec3( 1., .075, .022 ) * exp( -x2 * .15 ) * 7.5 + vec3( 1., .022, .012 ) * ( .85 / ( 1. + x2 * .22 ) );
+  gl_FragColor = vec4( c * w * mix( .5, 1.15, t * t ) * vK.z * uBolt, 0. ); }`;
 
 export class Fx {
   constructor({ quality = 'high' } = {}) {
@@ -94,11 +106,12 @@ export class Fx {
     Object.assign(this, { x: D(), y: D(), z: D(), vx: F(), vy: F(), vz: F(), age: F(), life: F(), s0: F(), s1: F(), dr: F(), gr: F(), al: F(), r: F(), g: F(), b: F(), heat: F(), hl: F(), ty: new Uint8Array(N), rot: F(), rv: F(), ex: F(), ey: F(), ez: F(), fi: F(), sv: F(), key: F() });
     this.order = new Int32Array(N); this.n = 0; this.free = new Int32Array(N); this.nf = N; for (let i = 0; i < N; i++) this.free[i] = N - 1 - i;
     this.tex = smokeAtlas(quality === 'low' ? 256 : 512); this.dummy = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); this.dummy.needsUpdate = true;
-    this.u = { uDepth: { value: this.dummy }, uNF: { value: new THREE.Vector4(1, 0, 1, 1) }, uTex: { value: this.tex }, uSun: { value: new THREE.Color(9, 8.5, 7.6) }, uAmb: { value: new THREE.Color(1, 1.2, 1.5) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uUpV: { value: new THREE.Vector3(0, 1, 0) }, uPx: { value: new THREE.Vector2(0.001, 1.6) }, uEm: { value: 1 } };
+    this.u = { uDepth: { value: this.dummy }, uNF: { value: new THREE.Vector4(1, 0, 1, 1) }, uTex: { value: this.tex }, uSun: { value: new THREE.Color(9, 8.5, 7.6) }, uAmb: { value: new THREE.Color(1, 1.2, 1.5) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uUpV: { value: new THREE.Vector3(0, 1, 0) }, uPx: { value: new THREE.Vector2(0.001, 1.6) }, uEm: { value: 1 }, uBolt: { value: 1 } };
     const mat = (vs, fs, add) => new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: vs, fragmentShader: fs, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: add ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
     const quad = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), inst = (cap, names, stride) => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(quad, 3)); g.setIndex([0, 1, 2, 0, 2, 3]); const ib = new THREE.InstancedInterleavedBuffer(new Float32Array(cap * stride), stride, 1); ib.setUsage(THREE.DynamicDrawUsage); names.forEach((k, i) => g.setAttribute(k, new THREE.InterleavedBufferAttribute(ib, 4, i * 4))); g.instanceCount = 0; return [g, ib]; };
     const add = (g, m, o) => { const e = new THREE.Mesh(g, m); e.frustumCulled = false; e.renderOrder = o; e.visible = false; this.scene.add(e); return e; };
     let g; [g, this.pb] = inst(N, ['a0', 'a1', 'a2', 'a3'], STRIDE); this.pm = add(g, mat(P_VS, P_FS), 1); this.tn = quality === 'low' ? 160 : 400; [g, this.tb] = inst(this.tn, ['a0', 'a1'], 8); this.tm = add(g, mat(T_VS, T_FS, true), 2);
+    [g, this.bb] = inst(64, ['a0', 'a1'], 8); this.bm = add(g, mat(B_VS, B_FS, true), 3);
     const RN = (this.RN = quality === 'low' ? 14 : 28), RP = (this.RP = quality === 'low' ? 32 : 48), rv = RN * RP * 2; g = new THREE.BufferGeometry(); this.rib = Array.from({ length: RN }, () => ({ owner: null, slot: 0, n: 0, live: false, len: 0, life: 1, w0: 0.1, w1: 0.3, P: new Float64Array(RP * 3), A: new Float32Array(RP), I: new Float32Array(RP), D: new Float32Array(RP) }));
     const at = (k, s) => { const a = new THREE.BufferAttribute(new Float32Array(rv * s), s); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, a); return a; }; this.rp = at('position', 3); this.rd = at('aDir', 3); this.rw = at('aW', 4); g.setIndex(new THREE.BufferAttribute(new Uint16Array(RN * (RP - 1) * 6), 1)); g.index.setUsage(THREE.DynamicDrawUsage); this.rm = add(g, mat(R_VS, R_FS), 0);
     this.deb = Array.from({ length: 28 }, () => ({ on: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, life: 1, acc: 0, fire: 1 })); this.st = new WeakMap(); this.fogT = new Float32Array(64).fill(1); this.frame = 0; this.cam = new THREE.Vector3(); this.sim = null; this.imp = 0; this._v = new THREE.Vector3(); this._d = new THREE.Vector3(); this.h = 0;
@@ -124,8 +137,15 @@ export class Fx {
     on('explode', (p, s, k) => this.explode(p.x, p.y, p.z, s || 1, k)); on('impact', (p, k) => this.impact(p.x, p.y, p.z, k)); on('hit', (pl, p) => { if (!p) return; const v = pl && pl.vel; this.hit(p.x, p.y, p.z, v ? v.x : 0, v ? v.y : 0, v ? v.z : 0); });
     on('touchdown', () => { const p = sim.player; if (!p) return; for (let i = 0; i < 12 * this.lod; i++) { const w = this._v.set(i & 1 ? 1.6 : -1.6, p.kind === 'cessna' ? -1.2 : -2, 2.4).applyQuaternion(p.quat).add(p.pos); this.puff(w.x, w.y, w.z, p.vel.x * 0.25 + rnd(2), 1 + random(), p.vel.z * 0.25 + rnd(2), 1.2 + random(), 0.4, 3.2, 0.7, 0.4, 1.6, 0.5); } });
     on('missile', (m) => { const o = m.owner && m.owner.vel; for (let i = 0; i < 5; i++) this.puff(m.pos.x + rnd(0.6), m.pos.y + rnd(0.6), m.pos.z + rnd(0.6), (o ? o.x : 0) * 0.6 + rnd(4), rnd(3), (o ? o.z : 0) * 0.6 + rnd(4), 0.9, 0.6, 3, 0.8, 0.4, 2.5); });
-    on('laser', (b) => { const q = sim.player.pos; this.fi[this.p(GLOW, q.x + b.rel.x, q.y + b.rel.y, q.z + b.rel.z, 0, 0, 0, 0.07, 1.7, 0.8, 26, 3, 2, 1)] = 0; });
-    on('zap', (o, p) => { this.fi[this.p(GLOW, p.x, p.y, p.z, 0, 0, 0, 0.14, 7, 3, 26, 7, 4, 1)] = 0; for (let i = 0; i < 8 * this.lod; i++) { const j = this.p(SPARK, p.x, p.y, p.z, rnd(45), rnd(45), rnd(45), 0.3 + random() * 0.5, 0.3, 0.08, 26, 11, 4, 1); this.sv[j] = 0.05; this.fi[j] = 0; } });
+    on('laser', (b) => { // flash at the muzzle: a ball, and a tongue along the barrel
+      const q = sim.player.pos, x = q.x + b.rel.x, y = q.y + b.rel.y, z = q.z + b.rel.z, K = this.u.uBolt.value, g = (life, s0, s1, r, G, B) => { const i = this.p(GLOW, x, y, z, 0, 0, 0, life, s0, s1, r * K, G * K, B * K, 1); this.fi[i] = 0; return i; };
+      g(0.10, 3.4, 1.2, 15, 1.1, 0.4); g(0.05, 1.1, 0.5, 30, 17, 11); this.axis(g(0.07, 0.55, 0.2, 26, 5, 2), b.vel, 3.2);
+    });
+    on('zap', (o, p, v) => { // white-hot splash, sparks thrown back the way the bolt came, a few drops that glow on
+      const K = this.u.uBolt.value, g = (life, s0, s1, r, G, B) => { this.fi[this.p(GLOW, p.x, p.y, p.z, 0, 0, 0, life, s0, s1, r * K, G * K, B * K, 1)] = 0; }, n = this._d.copy(v).normalize().negate(), a = n.x, b = n.y, c = n.z; g(0.09, 11, 5, 30, 20, 13); g(0.32, 15, 7, 12, 1.4, 0.5);
+      for (let i = 0; i < 20 * this.lod; i++) { const f = 18 + random() * 62, j = this.p(SPARK, p.x, p.y, p.z, a * f + rnd(38), b * f + rnd(38), c * f + rnd(38), 0.25 + random() * 0.6, 0.26, 0.07, 28 * K, (9 + random() * 9) * K, 4 * K, 1); this.sv[j] = 0.045; this.fi[j] = 0; }
+      for (let i = 0; i < 5 * this.lod; i++) { const j = this.p(GLOW, p.x, p.y, p.z, a * 9 + rnd(13), b * 9 + rnd(13), c * 9 + rnd(13), 0.7 + random() * 0.8, 1.7, 0.6, 11 * K, 3 * K, 0.6 * K, 1); this.fi[j] = 0; }
+    });
     on('spaceKill', (o) => this.burst(o.pos.x, o.pos.y, o.pos.z, KINDS[o.kind].boom, o.kind));
     return this;
   }
@@ -139,9 +159,9 @@ export class Fx {
     for (let i = 0; i < 20 * Q; i++) { const d = dir(), v = 8 + random() * 34; k = this.p(CHUNK, x, y, z, d[0] * v, d[1] * v, d[2] * v, 2 + random() * 2.5, (0.5 + random() * 1.1) * s, 0.2, ...C, 1); this.rv[k] = rnd(9); this.fi[k] = 0; }
   }
   /** In space the camera, the player and the wreckage all race along together: whatever was alive last frame moves with the player. */
-  carry(p) {
+  carry(p, dt) {
     const c = this.car || (this.car = { on: false, x: 0, y: 0, z: 0 }), on = !!(p && p.P && p.P.space && p.pos.y > 80000);
-    if (on && c.on) { const dx = p.pos.x - c.x, dy = p.pos.y - c.y, dz = p.pos.z - c.z; for (let q = 0; q < this.n; q++) { const i = this.order[q]; if (this.age[i] > 0) { this.x[i] += dx; this.y[i] += dy; this.z[i] += dz; } } }
+    if (on && c.on) { const m = p.shift, dx = p.pos.x - c.x - m.x * dt, dy = p.pos.y - c.y - m.y * dt, dz = p.pos.z - c.z - m.z * dt; for (let q = 0; q < this.n; q++) { const i = this.order[q]; if (this.age[i] > 0) { this.x[i] += dx; this.y[i] += dy; this.z[i] += dz; } } }
     c.on = on; if (on) { c.x = p.pos.x; c.y = p.pos.y; c.z = p.pos.z; }
   }
   hit(x, y, z, vx, vy, vz) {
@@ -194,6 +214,10 @@ export class Fx {
     const v = this._v, y = p.pos.y;
     if (p.burn > 0.1 && y < 60000) { W([0, 0, 12]); const a = clamp(1 - (y - 30000) / 30000), s = 1 + y / 9000; this.trail(p, 2, v.x, v.y, v.z, 14 * far / lod, (x, Y, z, k) => { const j = this.puff(x, Y, z, rnd(2), rnd(2), rnd(2), 5 + random() * 3, 1.1, 7 * s, 0.93, 0.55 * a, 0.4, 0.05); this.age[j] = dt * k; this.axis(j, V, 7); }); }
     if (p.smoke) { W([0, -0.1, 5.5]); this.trail(p, 3, v.x, v.y, v.z, 4.6 * far / lod, (x, Y, z, k) => { const j = this.puff(x, Y, z, V.x * 0.02 + rnd(0.5), V.y * 0.02 + rnd(0.5), V.z * 0.02 + rnd(0.5), 9 + random() * 5, 0.45, 5.2 + random() * 1.6, 0.96, 0.6, 0.4, 0.03); this.age[j] = dt * k; this.axis(j, V, 2.6); }); }
+    if (p.P.orbiter && p.grip < 0.5 && p.auto === 'off') { // thrusters: short white jets on the side away from where the stick sends the ship
+      const s = p.stick, A = p.ax, D = this._d, jet = (k, x, Y, z, a, b) => { if (k < 0.12 || random() > dt * 60 * lod) return; W([x, Y, z]); D.set(A[0] * a + A[3] * b, A[1] * a + A[4] * b, A[2] * a + A[5] * b).multiplyScalar(24 + random() * 10); const i = this.puff(v.x, v.y, v.z, D.x + rnd(1.5), D.y + rnd(1.5), D.z + rnd(1.5), 0.13 + random() * 0.08, 0.07, 0.62, 0.95, 0.20 * min(1, k * 1.3), 0.6); this.axis(i, D, 1.1); this.fi[i] = 0.01; };
+      jet(s.r, -1.1, 0, -8, -1, 0.1); jet(-s.r, 1.1, 0, -8, 1, 0.1); jet(s.p, 0, -0.8, -8.2, 0, -1); jet(-s.p, 0, 0.55, -8.4, 0, 1); jet(s.y, -4.6, -0.2, 3.4, 0, 1); jet(s.y, 4.6, -0.75, 3.4, 0, -1); jet(-s.y, 4.6, -0.2, 3.4, 0, 1); jet(-s.y, -4.6, -0.75, 3.4, 0, -1);
+    }
     const h = clamp((p.heat - 0.06) / 0.5); if (h > 0) {                    // shock layer under the nose and belly, wake behind
       for (let i = 0; i < 16; i++) { const t = i / 15, f = 0.7 + random() * 0.6; W([rnd(0.5 + 2.6 * t), -0.9 - random() * 0.5, -10 + 17 * t]); this.glow(v.x, v.y, v.z, (1.6 + 1.8 * t) * f, 9, 3.2, 0.9, h * 0.55 * f); }
       const d = this._d.copy(V); for (let i = 0; i < 9; i++) { const q = random(); W([rnd(3.2), rnd(0.9), 6]); const L = 8 + q * 34; v.addScaledVector(d, -L / max(sp, 1)); this.axis(this.glow(v.x, v.y, v.z, 0.7 + q, 8, 2.6, 1.1, h * 0.5 * (1 - q * 0.7)), V, 10 + q * 12); }
@@ -205,7 +229,7 @@ export class Fx {
       if (p.firing && p.ammo !== 0 && M.gun) { W(M.gun); const f = 0.6 + random() * 0.8, x = v.x, y = v.y, z = v.z; this.glow(x, y, z, 1.5 * f, 26, 15, 5); this.axis(this.glow(x, y, z, 0.35 * f, 40, 24, 9), this._d.set(0, 0, -50).applyQuaternion(p.quat), 1.3 * f); if (random() < 0.5 * lod) this.puff(x, y, z, V.x * 0.9, V.y * 0.9, V.z * 0.9, 0.35, 0.25, 1.1, 0.7, 0.16, 1); }
       const hg = (p.g || 1) - 4.6; if (near && p.kind !== 'bear') for (const s of [1, -1]) { W(M.tip, s); this.ribbon(p, s, hg > 0 && sp > 110, v.x, v.y, v.z, clamp(hg / 2.5) * 0.42, 7, 0.8, 0.06, 0.3); }
       if (fighter && near && hg > 0.9) for (const s of [1, -1]) if (random() < dt * 55 * lod) { W(M.lerx, s); this.axis(this.puff(v.x, v.y, v.z, V.x * 0.93 + rnd(3), V.y * 0.93 + rnd(3), V.z * 0.93 + rnd(3), 0.28, 0.45, 1.5, 0.92, clamp((hg - 0.9) / 3) * 0.32, 0), V, 1.3); }
-      if (p.burn > 0.1 || p.smoke || p.heat > 0.06) this.special(p, W, V, sp, lod, dt, far); const on = p.pos.y > 2500 && p.pos.y < 24000 && sp > 90 && !(p.burn > 0.1), bear = p.kind === 'bear'; M.engines.forEach((q, e) => { W(q).addScaledVector(V, -(bear ? 14 : 7) / max(sp, 1)); this.ribbon(p, 10 + e, on, v.x, v.y, v.z, clamp((p.pos.y - 2500) / 900) * 0.5, sp * 0.34, bear ? 15 : 11, 0.5, bear ? 6 : 4.5); });
+      if (p.burn > 0.1 || p.smoke || p.heat > 0.06 || p.P.orbiter && p.grip < 0.5) this.special(p, W, V, sp, lod, dt, far); const on = p.pos.y > 2500 && p.pos.y < 24000 && sp > 90 && !(p.burn > 0.1), bear = p.kind === 'bear'; M.engines.forEach((q, e) => { W(q).addScaledVector(V, -(bear ? 14 : 7) / max(sp, 1)); this.ribbon(p, 10 + e, on, v.x, v.y, v.z, clamp((p.pos.y - 2500) / 900) * 0.5, sp * 0.34, bear ? 15 : 11, 0.5, bear ? 6 : 4.5); });
       if (p.onGround && p.ab > 0.25 && random() < dt * 30 * lod) { v.set(rnd(1.5), -1.6, 13 + random() * 8).applyQuaternion(p.quat).add(p.pos); this.puff(v.x, v.y, v.z, V.x * 0.3 + rnd(3), 1 + random() * 1.5, V.z * 0.3 + rnd(3), 2 + random(), 1, 6, 0.55, 0.1, 0.8, 0.8); }
       const w = this.sim && this.sim.world; if (near && fighter && p.agl < 22 && sp > 110 && w && w.isWater && random() < dt * 60 * lod && w.isWater(p.pos.x, p.pos.z)) { const i = this.p(SMOKE, p.pos.x - V.x * 0.09 + rnd(3), p.pos.y - p.agl + 0.5, p.pos.z - V.z * 0.09 + rnd(3), V.x * 0.12 + rnd(5), 5 + random() * 7, V.z * 0.12 + rnd(5), 1.6 + random(), 1, 5.5, 0.88, 0.92, 0.95, 0.32 * (1 - p.agl / 22)); this.gr[i] = -5; this.dr[i] = 0.8; }
     } else for (const r of this.rib) if (r.owner === p) r.live = false;
@@ -216,9 +240,9 @@ export class Fx {
   }
 
   update(dt, sim, camera, env) {
-    dt = min(dt, 0.1); this.frame++; this.imp = 0; sim = sim || this.sim; this.carry(sim && sim.player); const C = camera.position, u = this.u, v = this._v, lod = this.lod; this.cam.copy(C);
+    dt = min(dt, 0.1); this.frame++; this.imp = 0; sim = sim || this.sim; this.carry(sim && sim.player, dt); const C = camera.position, u = this.u, v = this._v, lod = this.lod; this.cam.copy(C);
     if (env) {
-      if (env.sunColor) u.uSun.value.copy(env.sunColor); if (env.ambient) u.uAmb.value.copy(env.ambient); camera.updateMatrixWorld(); const m = camera.matrixWorldInverse.copy(camera.matrixWorld).invert(); if (env.sunDir) u.uSunV.value.copy(env.sunDir).transformDirection(m); u.uUpV.value.set(0, 1, 0).transformDirection(m);
+      if (env.sunColor) u.uSun.value.copy(env.sunColor); if (env.ambient) u.uAmb.value.copy(env.ambient); camera.updateMatrixWorld(); const m = camera.matrixWorldInverse.copy(camera.matrixWorld).invert(); if (env.sunDir) u.uSunV.value.copy(env.sunDir).transformDirection(m); u.uUpV.value.set(0, 1, 0).transformDirection(m); u.uBolt.value = clamp(1 / (env.exposure || 1), 0.18, 1.1);       // the same bolts by day and by night, whatever the eye has adapted to
       u.uEm.value = clamp(Math.pow((u.uSun.value.g * 0.3 + u.uAmb.value.g * 0.5) / 4, 0.8), 0.05, 1.2); if (env.fog && this.frame % 20 === 1) for (let i = 0; i < 64; i++) this.fogT[i] = clamp(1 - env.fog((i / 63) ** 2 * 40000));
     }
     u.uPx.value.set(1 / (camera.projectionMatrix.elements[5] * (this.h || innerHeight) * 0.5), camera.aspect || 1); this.step(dt);
@@ -241,7 +265,7 @@ export class Fx {
         e.acc += dt * 26 * lod; while (e.acc > 1) { e.acc -= 1; const q = this.puff(e.x, e.y, e.z, e.vx * 0.08 + rnd(1), e.vy * 0.08 + rnd(1), e.vz * 0.08 + rnd(1), 1.5 + random() * 1.4, 0.55, 2.6, 0.09 + random() * 0.05, 0.5, 0.6, 0.6); this.axis(q, this._d.set(e.vx, e.vy, e.vz), 1.5); if (e.t < e.life * 0.55) { this.heat[q] = 0.95; this.hl[q] = 0.28; this.fi[q] = 0.01; } }
       }
     }
-    this.write(C); this.writeRibbons(C, dt); this.writeTracers(sim, C);
+    this.write(C); this.writeRibbons(C, dt); this.writeTracers(sim, C); this.writeBolts(sim, C);
   }
   step(dt) {
     const o = this.order, n = this.n; let m = 0; for (let q = 0; q < n; q++) {
@@ -273,8 +297,11 @@ export class Fx {
   }
   writeTracers(sim, C) {
     const b = sim && sim.bullets, B = this.tb.array; let n = 0; if (b) for (let i = 0; i < b.n && n < this.tn; i++) { const w = n * 8, ag = b.age ? b.age[i] : 1, k = 0.02 * min(1, ag / 0.02 + 0.15); B[w] = b.x[i] - C.x; B[w + 1] = b.y[i] - C.y; B[w + 2] = b.z[i] - C.z; B[w + 3] = clamp(2.2 - ag * 0.7, 0.35, 1); B[w + 4] = b.vx[i] * k; B[w + 5] = b.vy[i] * k; B[w + 6] = b.vz[i] * k; B[w + 7] = b.team ? b.team[i] : 0; n++; }
-    const O = sim && sim.orbital; if (O) for (const s of O.bolts) { if (n >= this.tn) break; const w = n * 8, q = sim.player.pos, V = s.vel.length(), L = min(BOLT.len, max(s.age, 0.012) * V) / V; B[w] = q.x - C.x + s.rel.x; B[w + 1] = q.y - C.y + s.rel.y; B[w + 2] = q.z - C.z + s.rel.z; B[w + 3] = clamp((BOLT.life - s.age) * 4); B[w + 4] = s.vel.x * L; B[w + 5] = s.vel.y * L; B[w + 6] = s.vel.z * L; B[w + 7] = 2; n++; }
     this.tm.geometry.instanceCount = n; this.tm.visible = n > 0; this.tm.position.copy(C); if (n) { this.tb.clearUpdateRanges(); this.tb.addUpdateRange(0, n * 8); this.tb.needsUpdate = true; }
   }
-  dispose() { for (const m of [this.pm, this.tm, this.rm]) { m.geometry.dispose(); m.material.dispose(); } this.tex.dispose(); this.dummy.dispose(); }
+  writeBolts(sim, C) {
+    const O = sim && sim.orbital, B = this.bb.array; let n = 0; if (O) for (const s of O.bolts) { if (n >= 64) break; const w = n * 8, q = sim.player.pos, V = s.vel.length(), L = min(BOLT.len, max(s.age, 0.016) * V) / V; B[w] = q.x - C.x + s.rel.x; B[w + 1] = q.y - C.y + s.rel.y; B[w + 2] = q.z - C.z + s.rel.z; B[w + 3] = clamp((BOLT.life - s.age) * 4); B[w + 4] = s.vel.x * L; B[w + 5] = s.vel.y * L; B[w + 6] = s.vel.z * L; B[w + 7] = 0; n++; }
+    this.bm.geometry.instanceCount = n; this.bm.visible = n > 0; this.bm.position.copy(C); if (n) { this.bb.clearUpdateRanges(); this.bb.addUpdateRange(0, n * 8); this.bb.needsUpdate = true; }
+  }
+  dispose() { for (const m of [this.pm, this.tm, this.bm, this.rm]) { m.geometry.dispose(); m.material.dispose(); } this.tex.dispose(); this.dummy.dispose(); }
 }

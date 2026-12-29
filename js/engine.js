@@ -46,6 +46,15 @@ export class Engine {
     this.globe.loadStars();
     this.envScene = new THREE.Scene(); this.envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 24), this.envMat));
   }
+  /** Red light from the laser cannons on the ship and in its cockpit. Made before the models are first drawn, because adding a light rebuilds their shaders. */
+  laserLights(on) {
+    if (on && !this.las && this.qn !== 'low') { const L = (s, d) => { const l = new THREE.PointLight(0xff1a08, 0, d, 2); s.add(l); return l; }; this.las = { l: [L(this.objects, 38), L(this.objects, 38)], c: L(this.cockpitScene, 30), k: 0 }; }
+    else if (!on && this.las) { for (const l of [...this.las.l, this.las.c]) { l.removeFromParent(); l.dispose(); } this.las = null; }
+  }
+  /** Rises and falls gently on purpose: rapid fire must not turn into a hard red strobe. */
+  laserGlow(dt, p, mount) {
+    const S = this.las; if (!S) return; S.k *= Math.exp(-dt * 4); S.s = (S.s || 0) + (S.k - (S.s || 0)) * (1 - Math.exp(-dt * 16)); const e = S.s / Math.max(.6, this.exposure); S.l.forEach((l, i) => { l.intensity = e * 330; l.position.set(i ? mount[0] : -mount[0], mount[1] + .9, mount[2] - 1.2).applyQuaternion(p.quat).add(p.pos); }); S.c.intensity = e * 5; S.c.position.set(0, .9, -3.4).applyQuaternion(p.quat);
+  }
   pass(mat, rt, layer) { this.fsMesh.material = mat; this.r.setRenderTarget(rt, layer); this.r.render(this.fsScene, this.fsCam); }
   bakeNoise() {
     const n = this.qn === 'low' ? 48 : 80, rt = new THREE.WebGL3DRenderTarget(n, n, n, { depthBuffer: false }); const t = rt.texture; t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter;

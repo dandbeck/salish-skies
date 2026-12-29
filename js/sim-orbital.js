@@ -35,7 +35,7 @@ export class Orbital {
 
   add(kind, rel) {
     const K = KINDS[kind], o = { id: id++, kind, name: K.name, r: K.r, hp: K.hp, max: K.hp, alive: true, t: Math.random() * 6, hot: 0, seed: (Math.random() * 1e4) | 0, rel: rel.clone(), vr: new V3(), step: new V3(), pos: new V3(), quat: new THREE.Quaternion().random(),
-      axis: new V3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).normalize(), spin: rnd(0.15, 0.5), home: rel.clone(), goal: rel.clone(), off: new V3(), ov: new V3(), w: rnd(0.45, 0.75) * (Math.random() < 0.5 ? -1 : 1), next: rnd(1.5, 3) };
+      axis: new V3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).normalize(), spin: rnd(0.15, 0.5), mark: new V3(), home: rel.clone(), goal: rel.clone(), off: new V3(), ov: new V3(), w: rnd(0.45, 0.75) * (Math.random() < 0.5 ? -1 : 1), next: rnd(1.5, 3) };
     if (kind === 'sat') o.vr.set(rnd(-9, 9), rnd(-5, 5), rnd(-9, 9)); else if (kind === 'rock') o.vr.set(rnd(-22, 22), rnd(-12, 12), rnd(-22, 22));
     this.items.push(o); return o;
   }
@@ -59,12 +59,13 @@ export class Orbital {
   }
 
   _move(dt, q) {
-    const ax = q.accX, ay = q.accY + netWeight(q), az = q.accZ, L = this.items;            // what the player feels, and coasting things do not
+    const ax = q.accX, ay = q.accY + netWeight(q), az = q.accZ, L = this.items, M = q.shift;            // what the player feels, and coasting things do not
     for (let i = L.length - 1; i >= 0; i--) {
-      const o = L[i], R = o.rel; o.t += dt; o.hot *= Math.exp(-dt * 9); o.step.copy(R);
+      const o = L[i], R = o.rel; o.t += dt; o.hot *= Math.exp(-dt * 4.5); o.step.copy(R); R.addScaledVector(M, -dt); o.home.addScaledVector(M, -dt);       // the player sliding on thrusters
       if (o.kind === 'drone' || o.kind === 'saucer') {                                     // these have engines: they keep station, lagging behind when the player burns
         o.ov.x += (-ax - 0.3 * o.off.x - 1.1 * o.ov.x) * dt; o.ov.y += (-ay - 0.3 * o.off.y - 1.1 * o.ov.y) * dt; o.ov.z += (-az - 0.3 * o.off.z - 1.1 * o.ov.z) * dt; o.off.addScaledVector(o.ov, dt);
         if (o.kind === 'saucer') { if ((o.next -= dt) <= 0) { o.next = rnd(1.8, 3.4); const f = _a.set(q.ax[6], q.ax[7], q.ax[8]).multiplyScalar(rnd(360, 620)); o.goal.set(f.x + rnd(-210, 210), f.y + rnd(-120, 150), f.z + rnd(-210, 210)); } o.home.lerp(o.goal, 1 - Math.exp(-dt * 1.7)); }
+        const hd = o.home.length() || 1; if (hd < o.r + 130) o.home.multiplyScalar(1 + 60 * dt / hd);      // slid right up to it: it backs away
         const e = Math.min(1, o.t), A = o.kind === 'saucer' ? 12 : Math.min(90, o.home.length() * 0.13), l = Math.hypot(o.home.x, o.home.z) || 1, sx = -o.home.z / l, sz = o.home.x / l, u = Math.sin(o.t * o.w) * A * e, v = Math.sin(o.t * o.w * 2) * A * 0.4 * e;     // a lazy figure of eight across the line of sight
         R.set(o.home.x + sx * u + o.off.x, o.home.y + v + o.off.y, o.home.z + sz * u + o.off.z); o.vr.copy(R).sub(o.step).divideScalar(dt);
         if (o.kind === 'drone') o.quat.slerp(_q.setFromUnitVectors(_b.set(0, 0, 1), _a.copy(R).normalize().negate()), 1 - Math.exp(-dt * 4)); else o.quat.setFromAxisAngle(_b.set(0, 1, 0), o.t * 1.3).premultiply(_q.setFromUnitVectors(_b, _a.set(o.vr.x * 0.0022, 1, o.vr.z * 0.0022).addScaledVector(R, -0.5 / (R.length() || 1)).normalize()));     // leans into its dashes, top towards the player
@@ -110,8 +111,9 @@ export class Orbital {
       if (hit) this._hit(hit, b, q); if (hit || b.age > LASER.life) { L.splice(i, 1); b.target = null; this._free.push(b); }
     }
   }
+  /** `mark` is the place on the target that glows afterwards. */
   _hit(o, b, q) {
-    if (!o.alive) return; const S = this.sim, at = _a.copy(b.vel).setLength(-o.r * 0.7).add(o.rel).add(q.pos); o.hot = 1; o.hp--; S._emit('zap', o, at); if (o.hp > 0) return;
+    if (!o.alive) return; const S = this.sim; o.mark.copy(b.rel).sub(o.rel).clampLength(0, o.r * 0.6); const at = _a.copy(b.vel).setLength(-o.r * 0.45).add(o.mark).add(o.rel).add(q.pos); o.hot = 1; o.hp--; S._emit('zap', o, at, b.vel); if (o.hp > 0) return;
     o.alive = false; o.pos.copy(q.pos).add(o.rel); this.items.splice(this.items.indexOf(o), 1); this.hits++; S._emit('spaceKill', o);
     if (o.kind === 'rock') for (let i = 0; i < 3; i++) { const v = _b.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).normalize(), p = this.add('chip', o.rel); p.rel.addScaledVector(v, 6); p.vr.copy(o.vr).addScaledVector(v, rnd(14, 26)); p.spin = rnd(0.6, 1.8); p.pos.copy(q.pos).add(p.rel); }
     if (!this.items.length) { this._won = true; this._t = 4; S._emit('message', o.kind === 'saucer' ? 'You got the flying saucer!' : 'All clear!'); }

@@ -43,7 +43,7 @@ function makePlane() {
     P: PARAMS.jet, ax: new Float64Array(9), stick: { p: 0, r: 0, y: 0 }, ai: makeAi(), accX: 0, accY: 0, accZ: 0,
     wx: 0, wy: 0, wr: 0, spool: 0, thrustMul: 1, gLimit: 9, gp: 0, gRoll: 0, gSl: 0, relP: 0, relR: 0, holdG: 0, holdR: 0, airT: 0,
     groundY: 0, groundT: 0, gearMan: null, flapMan: null, gunAcc: 0, armor: 1, wreckT: 0, lastHit: -99, skillRef: SKILL.normal, mslT: 0, role: '', drone: false, slide: null, slideT: 0, restT: 0, wet: false, float: 0, unport: 0, skV: 0, sink: 0, skim: 0, medT: -9, inV: 0, inA: 0,
-    wpn: 'ir', stores: null, hung: undefined, ripple: 0, ripT: 0, aim: new V3(), aimOk: false, // player weapons, see sim-weapons.js
+    wpn: 'ir', stores: null, hung: undefined, ripple: 0, ripT: 0, aim: new V3(), aimOk: false, shift: new V3(), // player weapons, see sim-weapons.js
   };
 }
 
@@ -353,7 +353,7 @@ export class Sim {
     const q = this.player, P = q.P;
     let pitch = clamp(c.pitch || 0, -1, 1), roll = clamp(c.roll || 0, -1, 1), yaw = clamp(c.yaw || 0, -1, 1), brake = !!c.brake;
     if (q.P.space && q.auto !== 'off' && !q.onGround) {
-      if (Math.abs(pitch) > 0.35 || Math.abs(roll) > 0.35) { this.setAuto('off'); c.throttle = q.throttle; }
+      const hold = q.auto === 'pro' || q.auto === 'retro', lim = hold && P.orbiter ? 0.15 : 0.35; if (Math.abs(pitch) > lim || Math.abs(roll) > lim || hold && P.orbiter && Math.abs(yaw) > lim) { this.setAuto('off'); c.throttle = q.throttle; }
       else { pitch = roll = yaw = 0; if (q.auto !== 'orbit' && q.auto !== 'home') q.throttle = c.boost ? 1 : clamp(c.throttle ?? q.throttle, 0, 1); autopilot(q, h, this._say || (this._say = (t, id) => this._autoSay(t, id))); if (q.auto === 'off' || q.auto === 'pro') { c.throttle = q.throttle; c.boost = false; } }
     } else if (q.P.space && q.auto === 'orbit') { q.throttle = 1; pitch = q.speed > P.vRot + 4 ? 0.45 : 0; roll = 0; brake = false; }        // take-off run
     else q.throttle = c.boost ? 1 : clamp(c.throttle ?? q.throttle, 0, 1);

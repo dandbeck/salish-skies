@@ -99,6 +99,9 @@ Canopy motor whine + clunk/seal (air gets muffled as canopy closes), engine spoo
 - A group arrives when `quiet`: above 100 km, engine off, normal time, autopilot not flying up or home. Speeding up time removes it, and the same group returns later. `GROUPS`, `KINDS` and `LASER` hold the numbers.
 - Bolts are objects with a travel time, not rays. `orbital.aim` is the target within `LASER.cone` of the nose; bolts fired then steer to it.
 - Events: `laser`(bolt, side -1|1) `zap`(target, pos) `spaceKill`(target).
+- Steering without air (`stepAir`, `P.orbiter`, blended by `grip`): stick across is yaw, not roll; rudder is pure roll; both stick axes also set `player.shift`, a thruster slide in m/s that moves the ship and the targets but is kept out of `vel`, so the orbit does not change. A light touch (0.15) ends hold forwards or backwards.
+- Drawing: bolts have their own shader in fx.js (`B_VS`, `B_FS`), scaled by `env.exposure` so they look the same by day and night. `o.mark` and `o.hot` place the molten patch. `Engine.laserLights` adds the red light on the ship (not on low quality, not with reduced motion); it changes slowly on purpose, because a fast bright red flicker can trigger seizures.
+- Sound: `js/laser-sound.js` bakes sample buffers with plain arithmetic the first time a laser ship flies.
 - `Fx.carry` moves live particles along with a space aircraft. Particles started during `sim.update` have age 0 and are left where they are.
 
 ## Under water (js/seabed.js, js/sim-sea.js, js/seascape.js, js/sealife.js, js/hud-sea.js)

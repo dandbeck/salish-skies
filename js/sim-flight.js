@@ -60,6 +60,7 @@ export function setHPR(q, heading, pitch, roll) {
   q.set(x1 * cz + y1 * sz, y1 * cz - x1 * sz, z1 * cz + w1 * sz, w1 * cz - z1 * sz);
 }
 
+const SLIDE = 45;   // m/s sideways at full stick, thrusters only
 /** Refresh body axes and the derived read-outs from quat / vel. */
 export function derive(p) {
   const x = p.quat.x, y = p.quat.y, z = p.quat.z, w = p.quat.w, a = p.ax;
@@ -149,7 +150,11 @@ export function stepAir(p, h, nz, roll, rud) {
   let tx = cX, ty = cY, tr = roll * auth;
   if (P.space) {                                           // thin air: the thrusters take over and the stick sets a turning rate
     const k = airGrip(qd), s = p.stick, man = p.auto === 'off'; p.grip = k;
-    if (k < 1) { const u = 1 - k; tx = tx * k + (man ? s.p * 0.45 : p.rcs[0]) * u; ty = ty * k + (man ? -s.y * 0.35 : p.rcs[1]) * u; tr = tr * k + (man ? s.r * 0.9 : p.rcs[2]) * u; }
+    if (P.orbiter) {                                       // a spaceship, not an aeroplane: stick across turns the nose that way and slides the ship along, rudder is pure roll
+      const u = man ? 1 - k : 0, f = 1 - Math.exp(-h / 0.3), S = p.shift, go = (x) => x * (0.4 + 0.6 * Math.abs(x)), X = go(s.r) * SLIDE * u, Y = go(s.p) * SLIDE * u;
+      S.x += (a[0] * X + a[3] * Y - S.x) * f; S.y += (a[1] * X + a[4] * Y - S.y) * f; S.z += (a[2] * X + a[5] * Y - S.z) * f;
+      if (k < 1) { const u = 1 - k; tx = tx * k + (man ? go(s.p) * 1.0 : p.rcs[0]) * u; ty = ty * k + (man ? -go(s.r) * 1.1 : p.rcs[1]) * u; tr = tr * k + (man ? go(s.y) * 1.5 : p.rcs[2]) * u; }
+    } else if (k < 1) { const u = 1 - k; tx = tx * k + (man ? s.p * 0.45 : p.rcs[0]) * u; ty = ty * k + (man ? -s.y * 0.35 : p.rcs[1]) * u; tr = tr * k + (man ? s.r * 0.9 : p.rcs[2]) * u; }
   }
   p.wx += (tx - p.wx) * kf; p.wy += (ty - p.wy) * kf; p.wr += (tr - p.wr) * kr;
   let ox = p.wx, oy = p.wy, oz = -p.wr;
@@ -158,8 +163,8 @@ export function stepAir(p, h, nz, roll, rud) {
 
   v.x += ax * h; v.y += ay * h; v.z += az * h;
   if (P.space) {                                           // round Earth: height changes trade against sideways speed, distance is measured on the ground
-    const r0 = RE + p.pos.y; p.pos.y += v.y * h; const k = r0 / (RE + p.pos.y), g = h * RE / r0; v.x *= k; v.z *= k; p.pos.x += v.x * g; p.pos.z += v.z * g;
-    rotate(p.quat, ox * h, oy * h, oz * h); p.heat = 1.4e-10 * Math.sqrt(rho) * V * V * V; if (track(p, v.x * g, v.z * g)) p.jumped = true;
+    const r0 = RE + p.pos.y; p.pos.y += v.y * h; const k = r0 / (RE + p.pos.y), g = h * RE / r0; v.x *= k; v.z *= k; p.pos.x += v.x * g; p.pos.z += v.z * g; let sx = 0, sz = 0; if (P.orbiter) { const S = p.shift; sx = S.x * g; sz = S.z * g; p.pos.x += sx; p.pos.z += sz; p.pos.y += S.y * h; }     // sliding moves the ship but leaves its orbit alone
+    rotate(p.quat, ox * h, oy * h, oz * h); p.heat = 1.4e-10 * Math.sqrt(rho) * V * V * V; if (track(p, v.x * g + sx, v.z * g + sz)) p.jumped = true;
   } else { p.pos.x += v.x * h; p.pos.y += v.y * h; p.pos.z += v.z * h; rotate(p.quat, ox * h, oy * h, oz * h); }
   // The jet at high speed is alpha limited by g, so only flag a stall when it is also slow.
   const st = smooth(al, P.aStall * 0.82, P.aStall * 1.06) * (P.afterburner ? smooth(-V, -125, -85) : 1);

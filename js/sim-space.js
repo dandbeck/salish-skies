@@ -175,5 +175,5 @@ export function autopilot(p, h, say) {
 /** Set up the extra state a space aircraft needs. */
 export function initSpace(p) {
   p.far = false; p.fuel = 1; p.burn = 0; p.auto = 'off'; p.heat = 0; p.grip = 1; p.wasSpace = false; p.jumped = false; p.side = 0; p.homeT = 0; p.range = 1e9; p.wait = 0; p.burning = false; p.done = p.glide = false; p.sk = 1; p.bank = 0;
-  p.rcs ||= new Float64Array(3); p.jump ||= { x: 0, z: 0, psi: 0 }; p.orb ||= {}; p.cmd ||= { nz: 1, roll: 0 };
+  p.rcs ||= new Float64Array(3); p.jump ||= { x: 0, z: 0, psi: 0 }; p.orb ||= {}; p.cmd ||= { nz: 1, roll: 0 }; p.shift.x = p.shift.y = p.shift.z = 0;
 }
