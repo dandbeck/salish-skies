@@ -119,7 +119,7 @@ export class HornetHud {
       this.circ(x, y, 0.09 * U); this.text((rg / NM).toFixed(1), x + r * 1.5, y + r, 0.8 * U);
     }
     if (!T || !tg) { if (aa && p.missiles > 0) this.circ(nx, ny, 1.6 * U); return; }
-    const hot = T.hostile !== false, m = sim.mission, id = !hot && (!m || /canopy|takeoff|vector/.test(m.phase)) ? 'UNK' : T.kind === 'bear' ? 'TU95' : T.drone ? 'DRONE' : T.kind === 'bandit' ? 'SU35' : T.kind === 'barge' ? 'BARGE' : T.kind === 'truck' ? 'TRUCK' : 'UNK';
+    const hot = T.hostile !== false, m = sim.mission, id = !hot && (!m || /canopy|takeoff|vector/.test(m.phase)) ? 'UNK' : T.kind === 'bear' ? 'TU95' : T.drone ? 'DRONE' : T.kind === 'bandit' ? 'SU35' : T.wing ? 'FA18' : T.kind === 'barge' ? 'BARGE' : T.kind === 'truck' ? 'TRUCK' : 'UNK';
     this.text(id, lx, ny + 5.6 * U, 0.95 * U); this.text(Math.round(tg.vc * KT / 10) * 10 + ' VC', e, ny + 0.4 * U, 0.95 * U, 1); this.text((tg.d / NM).toFixed(1) + ' RNG', e, ny + 1.9 * U, 0.95 * U, 1);
     if (tg.d < 260 && tg.vc > 20 && this.blink) { const r = 4.5 * U; this.line(nx - r, ny - r, nx + r, ny + r); this.line(nx + r, ny - r, nx - r, ny + r); }   // break X
   }
@@ -138,7 +138,7 @@ export class HornetHud {
           for (let i = 0; i < 12; i++) { const t = i * Math.PI / 6, r2 = R + 0.28 * U; this.line(X + Math.cos(t) * R, Y + Math.sin(t) * R, X + Math.cos(t) * r2, Y + Math.sin(t) * r2); } this.line(X + Math.cos(a) * R, Y + Math.sin(a) * R, X + Math.cos(a) * R * 0.72, Y + Math.sin(a) * R * 0.72);
           if (tg.d < 1100 && Math.hypot(X - x, Y - y) < 0.9 * U) shoot = true;
         }
-        if (shoot && (this.t * 5 % 1) < 0.7) this.text('SHOOT', x, y - 2.5 * U, 0.95 * U, 0.5);
+        if (shoot && !sim.coop?.holdFire && (this.t * 5 % 1) < 0.7) this.text('SHOOT', x, y - 2.5 * U, 0.95 * U, 0.5);
       } else { // target locator line with degrees to go
         const n = Math.hypot(tg.dx, tg.dy) || 1, dx = tg.dx / n, dy = tg.dy / n, a = 2.2 * U, b = 5.6 * U, X = cx + dx * b, Y = cy + dy * b, w = 0.4 * U; this.line(cx + dx * a, cy + dy * a, X, Y); this.line(X - dx * 0.8 * U - dy * w, Y - dy * 0.8 * U + dx * w, X, Y, X - dx * 0.8 * U + dy * w, Y - dy * 0.8 * U - dx * w); this.text(Math.round(tg.off), X + dx * 1.3 * U, Y + dy * 1.1 * U, 0.8 * U, 0.5);
       }

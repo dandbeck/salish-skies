@@ -1,6 +1,7 @@
 // Canvas 2D head-up display. World points are projected with the real camera, so symbols sit on what they mark.
 
 import { WEAPONS, ORDER } from './sim-weapons.js';
+import { GOAL } from './duel.js';
 import { HornetHud } from './hud-hornet.js';
 import { SpaceHud, advice } from './hud-space.js';
 import { SeaHud, seaTip } from './hud-sea.js';
@@ -173,9 +174,9 @@ export class Hud {
     if (this._ouch > 0) this._damageFlash(dt);
     if (ck && !ga && alive) {                            // inside the Hornet only what the pilot would see: HUD, helmet, displays
       (this._hornet ||= new HornetHud(this)).draw(sim, p, combiner, dt, touch);
-      if (deep) sp.map(p); else this._radar(sim, p, landmarks, ga, col, touch, dt); if (!touch) this._status(sim, p, soft, touch, col, input);   // same radar and stores as the outside views
+      if (deep) sp.map(p); else this._radar(sim, p, landmarks, ga, col, touch, dt); if (!touch || sim.coop?.duel) this._status(sim, p, soft, touch, col, input);   // same radar and stores as the outside views
       if (sp) { sp.marks(p); sp.targets(sim, p); sp.panel(sim, p, touch); } this._warp(sim);
-      if (sim.coop) this._wingman(p, sim.coop.wing);
+      if (sim.coop && !sim.coop.duel) this._wingman(p, sim.coop.wing);
       this._comms(sim, dt); this._hitMarks(dt, nose ? nx : L.cx, nose ? ny : L.cy);
       const ms = input && input.mouseStick; if (ms && ms.active) this._stick(ms);
       return;
@@ -363,7 +364,7 @@ export class Hud {
       const d = Math.hypot(o.pos.x - p.pos.x, o.pos.y - p.pos.y, o.pos.z - p.pos.z), foe = o.team !== p.team && !o.civil;
       const col = !foe || o.civil ? BLUE : o.hostile === false ? YELLOW : RED;
       const front = this._pt(o.pos.x, o.pos.y, o.pos.z), x = this.sx, y = this.sy, vis = front && this._on(14);
-      if (o.wing) { this._wingman(p, o); continue; }
+      if (o.wing && !foe) { this._wingman(p, o); continue; }
       if (o === sim.target) { this._target(sim, p, o, d, vis, x, y, col, nose, nx, ny); continue; }
       if (!vis) { if (foe && d < 6000 && o.hostile !== false) { c.globalAlpha = 0.55; this._edgeArrow(col, '', 1.06); c.globalAlpha = 1; } continue; }
       if (d > (foe ? 26000 : 9000)) continue;             // beyond that the waypoint cue stands for the group
@@ -423,7 +424,7 @@ export class Hud {
           c.setLineDash([3, 4]); c.beginPath(); c.moveTo(x, y); c.lineTo(X, Y); c.lineWidth = 1; c.strokeStyle = pc; c.globalAlpha = 0.6; c.stroke(); c.setLineDash([]); c.globalAlpha = d > 1500 ? 0.55 : 1;
           c.beginPath(); c.arc(X, Y, r, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * clamp(d / 2400, 0.02, 1)); this._ink(pc, 2);
           c.beginPath(); c.arc(X, Y, 1.8, 0, 7); c.fillStyle = pc; c.fill(); this._ink(pc, 0.6); c.globalAlpha = 1;
-          if (hot) this._text('SHOOT', X, Y + r + L.f2, L.f2, AMBER, 'center');
+          if (hot && !sim.coop?.holdFire) this._text('SHOOT', X, Y + r + L.f2, L.f2, AMBER, 'center');
         }
       }
     }
@@ -525,18 +526,21 @@ export class Hud {
     this._text(lb, touch ? x : x + R * 0.98, touch ? y + R + 9 : y + R * 0.94, Math.max(11, L.f1 * 0.85), col, touch ? 'center' : 'left');
   }
 
+  /** 1 v 1: score, own first, and what goes under it. */
+  _duel(d) { return [d.mine + ' : ' + d.theirs, d.holdFire ? 'HOLD FIRE' : 'FIRST TO ' + GOAL, d.holdFire ? AMBER : null]; }
+
   _status(sim, p, ga, touch, col, input) {
     const c = this.ctx, L = this.L, S = this.safe, hp = clamp(fin(p.health, 1), 0, 1), hc = hp > 0.6 ? col : hp > 0.3 ? AMBER : RED;
     if (!touch) {                                        // desktop: stores bottom right, score top right
       const x = this.w - S.r - 24; let y = this.h - S.b - 28; const lh = L.f2 * 1.55, bw = 96 * L.u;
       if (!ga) {
         const row = (n, v, cl) => { this._text(n, x - 62 * L.u, y, L.f1, cl, 'right'); this._text(v, x, y, L.f3, cl, 'right'); y -= lh; };
-        const sm = L.f1 * 1.55, W = 218 * L.u, H = lh * 2 + (p.stores ? sm * (sim.coop ? 3 : ORDER.length) + L.f1 * 4 : lh) + L.f1 * 3.4;
+        const sm = L.f1 * 1.55, W = 218 * L.u, H = lh * 2 + (p.stores ? sm * (sim.coop ? sim.coop.arms.length : ORDER.length) + L.f1 * 4 : lh) + L.f1 * 3.4;
         if (L.cockpit) this._plate(x - W + 12, y - H + lh * 0.8, W, H, 7);
         row('FLARES', String(fin(p.flares)), p.flares > 0 ? col : AMBER); row('GUN', String(Math.round(fin(p.ammo))), p.ammo > 60 ? col : AMBER);
         if (p.stores) {                                  // every weapon carried, the selected one boxed, and which buttons work them
           y -= L.f1 * 0.2; for (let i = ORDER.length - 1; i >= 0; i--) {
-            const k = ORDER[i]; if (sim.coop && (k === 'agm' || k === 'truck')) continue; const on = k === p.wpn, n = fin(p.stores[k]), cl = !n ? AMBER : on ? (sim.lock >= 1 ? RED : col) : WHITE;
+            const k = ORDER[i]; if (sim.coop && !sim.coop.arms.includes(k)) continue; const on = k === p.wpn, n = fin(p.stores[k]), cl = !n ? AMBER : on ? (sim.lock >= 1 ? RED : col) : WHITE;
             if (on) { c.beginPath(); c.rect(x - W + 24, y - sm / 2, W - 18, sm); c.fillStyle = 'rgba(61,255,120,.16)'; c.fill(); this._ink(cl, 1.2); }
             c.globalAlpha = on ? 1 : 0.72; this._text(WEAPONS[k].name.toUpperCase(), x - 38 * L.u, y, L.f1, cl, 'right'); this._text(String(n), x, y, on ? L.f2 * 1.1 : L.f1, cl, 'right'); c.globalAlpha = 1; y -= sm;
           }
@@ -549,11 +553,13 @@ export class Hud {
         this._text(hp > 0.995 ? 'HULL' : 'HULL ' + Math.ceil(hp * 100) + '%', x, y - L.f1, L.f1, hc, 'right');
       }
       if (sim.mode === 'dogfight' || sim.coop && sim.coop.foes) { this._text(String(fin(sim.score)), x, S.t + 30, L.f3 * 1.15, col, 'right'); this._text('WAVE ' + fin(sim.wave), x, S.t + 30 + L.f3 * 1.2, L.f1, col, 'right'); }
+      if (sim.coop?.duel) { const d = this._duel(sim.coop); this._text(d[0], x, S.t + 30, L.f3 * 1.15, col, 'right'); this._text(d[1], x, S.t + 30 + L.f3 * 1.2, L.f1, d[2] || col, 'right'); }
       return;
     }
     const x = L.rx + L.rr + 10; let y = S.t + 22;       // touch: beside the radar (portrait: below it)
     let X = x; if (L.port) { X = L.rx - L.rr; y = L.ry + L.rr + 28; }
     if (sim.mode === 'dogfight' || sim.coop && sim.coop.foes) { this._text('WAVE ' + fin(sim.wave), X, y, L.f1, col); y += L.f1 * 1.5; this._text(String(fin(sim.score)), X, y, L.f3, col); y += L.f3 * 1.3; }
+    if (sim.coop?.duel) { const d = this._duel(sim.coop); this._text(d[1], X, y, L.f1, d[2] || col); y += L.f1 * 1.5; this._text(d[0], X, y, L.f3, col); y += L.f3 * 1.3; }
     if (hp < 0.995) this._text('HULL ' + Math.ceil(hp * 100) + '%', X, y, L.f1, hc);
   }
 

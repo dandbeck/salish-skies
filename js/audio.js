@@ -67,7 +67,7 @@ export class GameAudio {
     on('breakup', (p) => { this.explosion(p.pos, 1.5, 'water'); this.splash(p.pos, 2, 'in'); for (let i = 0; i < 6; i++) this._burst({ f0: 1900 + Math.random() * 2400, f1: 500, q: 5, gain: 0.5, atk: 0.002, dur: 0.16 + Math.random() * 0.3, at: i * 0.09 + Math.random() * 0.06, pan: Math.random() - 0.5 }); }); on('liftoff', () => this._burst({ f0: 1200, f1: 2600, q: 0.5, gain: 0.3, atk: 0.05, dur: 0.6 }));
     on('skim', (p, V) => { this._thump(105, 38, 0.8, 0.35); this._skimT = 0; }); on('ping', () => this.ping()); on('spotted', () => { [660, 880, 1175].forEach((f, i) => this.blip(f, 0.28, 0.09, i * 0.09)); });
     on('weapon', () => this.blip(520, 0.04, 0.06)); on('thud', (o) => this.thud(o.pos)); on('launch', (o) => this.whee(o.pos)); on('truck', () => this.truckAway());
-    on('laser', (b, side) => { if (side > 0) this.pew(); }); on('zap', () => { const w = this._where(o.pos); if (this._ok('zap', 0.05)) this._play('strike', 0.42, w.pan, 0.94 + Math.random() * 0.12); }); on('spaceKill', (o) => this.spaceBoom(o));
+    on('laser', (b, side) => { if (side > 0) this.pew(); }); on('zap', (o) => { const w = this._where(o.pos); if (this._ok('zap', 0.05)) this._play('strike', 0.42, w.pan, 0.94 + Math.random() * 0.12); }); on('spaceKill', (o) => this.spaceBoom(o));
     on('message', (m) => { const x = m && m.text ? m.text : m; if (CLIPS[x]) this.warn(x, KID.test(x) ? 0.8 : 2.5, /inbound|Wave/.test(x)); });
     on('incoming', (b) => { if (b && sim.player && sim.player.kind !== 'cessna') this.warn('missile', 6); });
   }

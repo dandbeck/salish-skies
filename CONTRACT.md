@@ -84,6 +84,7 @@ Canopy motor whine + clunk/seal (air gets muffled as canopy closes), engine spoo
 - Authority: each player owns their own aircraft; the host owns bandits, waves and kills. The shooter decides a hit: `hit` goes guest to host, `dmg` host to guest.
 - Messages are JSON with `t` (type) and `r` (round). About 20 `s` (state) a second: own aircraft, own missiles, and from the host the bandits and score; these may be lost. Events: `hello start ver full bye hit dmg kill fl bm wave clear`; `ping pong` align the clocks. `parse()` rebuilds each message from range-checked numbers and drops anything else. Raise `PROTO` when a message changes.
 - Pausing never stops the world in co-op: the aircraft circles on autopilot and cannot be hurt.
+- 1 v 1 (`js/duel.js`): `Duel extends Coop`, chosen by `x` in `start`; `at` names the place (`ARENAS` in main.js). `sim.coop.duel` is true and the other player is `team: 1`, `hostile`, still `wing` and `remote`. Hits go both ways as `dmg`. Each side counts its own losses (`theirs`) and sends them in every `s`, so points survive lost messages. The host sends `merge` (new round, both placed afresh) and `end`; `s` and `dmg` from another round number are ignored. `holdFire` is true until the two pass. Event `duelEnd`(won). `again` asks the host for a rematch. `node tools/test-duel.mjs`.
 - `node tools/test-coop.mjs` joins two simulations with delay and loss. `?broker=localhost:PORT` uses a local PeerJS server, and works only when the page itself is on localhost.
 
 ## Space flight (js/sim-space.js, js/globe.js, js/hud-space.js)

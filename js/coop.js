@@ -8,16 +8,16 @@ import { WEAPONS, ORDER } from './sim-weapons.js';
 import * as THREE from 'three';
 
 /** Raise when messages change meaning: both players must match. */
-export const PROTO = 1;
+export const PROTO = 2;
 export const RATE = 0.05, MAX_TEXT = 12000;
 const QUIET = 3, GONE = 20, DOWN = 3.5, SHIELD = 5, LEAD_IN = 12;
 const PAIR = [2, 3, 4, 4, 5, 6, 6], SOLO = [1, 2, 2, 3, 3, 4, 4], DIFF = ['easy', 'normal', 'ace'];
-const ALIVE = 1, FIRE = 2, GROUND = 4, SAFE = 8;
+const ALIVE = 1, FIRE = 2, GROUND = 4, SAFE = 8, AWAY = 16;
 
 // ---------------------------------------------------------------- wire format
 const r1 = (x) => Math.round(x * 10) / 10, r2 = (x) => Math.round(x * 100) / 100, r4 = (x) => Math.round(x * 1e4) / 1e4;
 /** x y z  vx vy vz  qx qy qz qw  g throttle ab gear brake health flags */
-const ROW = [[-4e5, 4e5], [-1000, 8e4], [-4e5, 4e5], [-3000, 3000], [-3000, 3000], [-3000, 3000], [-1, 1], [-1, 1], [-1, 1], [-1, 1], [-15, 15], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [0, 15]];
+const ROW = [[-4e5, 4e5], [-1000, 8e4], [-4e5, 4e5], [-3000, 3000], [-3000, 3000], [-3000, 3000], [-1, 1], [-1, 1], [-1, 1], [-1, 1], [-15, 15], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [0, 31]];
 const MROW = [[1, 1e9], [0, ORDER.length - 1], ...ROW.slice(0, 6), [-2, 1e9], [-2, 1e9], [0, 1]];   // id weapon, position, velocity, owner target burning
 const num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi;                             // NaN and Infinity fail both
 const int = (v, lo, hi) => num(v, lo, hi) && Number.isInteger(v);
@@ -28,7 +28,7 @@ const CHECK = {
   hello: (m) => int(m.v, 0, 1e6) && { v: m.v },
   ver: (m) => int(m.v, 0, 1e6) && { v: m.v },
   full: () => ({}), bye: () => ({}),
-  start: (m) => int(m.r, 1, 1e6) && DIFF.includes(m.d) && typeof m.f === 'boolean' && typeof m.tm === 'string' && /^[a-z]{3,10}$/.test(m.tm) && num(m.w, 0, 1) && { r: m.r, d: m.d, f: m.f, tm: m.tm, w: m.w },
+  start: (m) => int(m.r, 1, 1e6) && DIFF.includes(m.d) && typeof m.f === 'boolean' && typeof m.tm === 'string' && /^[a-z]{3,10}$/.test(m.tm) && num(m.w, 0, 1) && typeof m.x === 'boolean' && typeof m.at === 'string' && /^[a-z]{3,10}$/.test(m.at) && { r: m.r, d: m.d, f: m.f, tm: m.tm, w: m.w, x: m.x, at: m.at },
   s: (m) => int(m.n, 1, 1e9) && num(m.c, 0, 1e9) && plane(m.p)
     && rows(m.b, 16, (b) => Array.isArray(b) && b.length === 18 && int(b[17], 1, 1e9) && plane(b.slice(0, 17)))
     && rows(m.m, 40, (q) => row(q, MROW) && Number.isInteger(q[1]))
@@ -36,12 +36,16 @@ const CHECK = {
   ping: (m) => num(m.a, 0, 1e9) && { a: m.a },
   pong: (m) => num(m.a, 0, 1e9) && num(m.b, 0, 1e9) && { a: m.a, b: m.b },
   hit: (m) => int(m.id, 1, 1e9) && num(m.a, 0, 100) && { id: m.id, a: m.a },
-  dmg: (m) => num(m.a, 0, 2) && { a: m.a },
+  dmg: (m) => num(m.a, 0, 2) && { a: m.a, n: int(m.n, 0, 1e6) ? m.n : 0 },
   kill: (m) => int(m.id, 1, 1e9) && int(m.by, 0, 2) && typeof m.g === 'boolean' && { id: m.id, by: m.by, g: m.g },
   fl: (m) => int(m.id, 0, 1e9) && { id: m.id },
   bm: (m) => int(m.id, 1, 1e9) && row([m.x, m.y, m.z], ROW.slice(0, 3)) && { id: m.id, x: m.x, y: m.y, z: m.z },
   wave: (m) => int(m.n, 1, 1e5) && int(m.k, 1, 16) && { n: m.n, k: m.k },
   clear: (m) => int(m.n, 1, 1e5) && { n: m.n },
+  // 1 v 1, see duel.js
+  merge: (m) => int(m.n, 1, 1e6) && row([m.x, m.y, m.z], ROW.slice(0, 3)) && num(m.h, -7, 7) && int(m.a, 0, 1e6) && int(m.b, 0, 1e6) && { n: m.n, x: m.x, y: m.y, z: m.z, h: m.h, a: m.a, b: m.b },
+  end: (m) => int(m.a, 0, 1e6) && int(m.b, 0, 1e6) && { a: m.a, b: m.b },
+  again: () => ({}),
 };
 /** Text from the other player -> a clean message, or null. */
 export function parse(text) {
@@ -53,7 +57,7 @@ export function parse(text) {
 }
 
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
-const pack = (p, flags) => [r1(p.pos.x), r1(p.pos.y), r1(p.pos.z), r2(p.vel.x), r2(p.vel.y), r2(p.vel.z), r4(p.quat.x), r4(p.quat.y), r4(p.quat.z), r4(p.quat.w), r2(clamp(p.g, -15, 15)), r2(clamp(p.throttle, 0, 1)), r2(clamp(p.ab, 0, 1)), r2(clamp(p.gear, 0, 1)), r2(clamp(p.brake, 0, 1)), r2(clamp(p.health, 0, 1)), flags];
+export const pack = (p, flags) => [r1(p.pos.x), r1(p.pos.y), r1(p.pos.z), r2(p.vel.x), r2(p.vel.y), r2(p.vel.z), r4(p.quat.x), r4(p.quat.y), r4(p.quat.z), r4(p.quat.w), r2(clamp(p.g, -15, 15)), r2(clamp(p.throttle, 0, 1)), r2(clamp(p.ab, 0, 1)), r2(clamp(p.gear, 0, 1)), r2(clamp(p.brake, 0, 1)), r2(clamp(p.health, 0, 1)), flags];
 
 export class Coop {
   /** send(object, droppable) delivers to the other player; clock() is real time in seconds. */
@@ -61,6 +65,7 @@ export class Coop {
     this.host = host; this.out = send; this.clock = clock; this.foes = foes; this.round = round; this.sim = null;
     this.away = false;                                              // paused or in the background: autopilot, out of the fight
     this.wing = null; this.wingSafe = false; this.solo = false; this.mine = 0; this.theirs = 0; this.ping = 0; this.onGone = null;
+    this.duel = false; this.who = 'wingman'; this.arms = ['ir', 'radar', 'rkt'];                       // weapons carried
     this.t = 0; this.off = 0; this.rtt = 9; this.synced = false; this.seq = 0; this.seen = 0; this.heard = 0; this.quiet = false;
     this.acc = 0; this.pingT = 0; this.deadT = 0; this.safe = 0; this.waveT = LEAD_IN; this.asT = 0; this.holdT = 0; this.budget = 12; this.nag = 9; this.echo = false;
     this.foe = new Map(); this.msl = new Map(); this.dead = new Set(); this.pend = new Map(); this.ctr = null;
@@ -75,24 +80,30 @@ export class Coop {
   sub(h) { this.t += h; }
   post(dt) {
     const s = this.sim, q = s.player; this.t = this.clock();
-    if (!q.alive) { this.deadT += dt; if (this.deadT > DOWN) this.respawn(); }
+    if (!q.alive) { this.deadT += dt; if (this.deadT > this._patience()) this.respawn(); }
     if (this.solo) return;
     for (const [id, a] of this.pend) this.send({ t: 'hit', id, a: Math.min(100, r4(a)) }); this.pend.clear();
     this.acc += dt; if (this.acc >= RATE - 1e-4) { this.acc = this.acc > RATE * 3 ? 0 : this.acc - RATE; this._sendState(); }
     this.pingT -= dt; if (this.pingT <= 0) { this.pingT = 1; this.send({ t: 'ping', a: this.clock() }, true); }
-    const age = this.t - this.heard; if (!this.wing && (this.nag += dt) > 12) { this.nag = 0; s._emit('message', 'Waiting for your wingman'); }
-    if (this.wing && age > QUIET && !this.quiet) { this.quiet = true; s._emit('message', 'No signal from your wingman'); }
-    if (age > (this.wing ? GONE : 120)) { const f = this.onGone; this.drop('Lost your wingman. Flying on alone'); f?.(); }
+    const age = this.t - this.heard; if (!this.wing && (this.nag += dt) > 12) { this.nag = 0; s._emit('message', 'Waiting for your ' + this.who); }
+    if (this.wing && age > QUIET && !this.quiet) { this.quiet = true; s._emit('message', 'No signal from your ' + this.who); }
+    if (age > (this.wing ? GONE : 120)) { const f = this.onGone; this.drop(`Lost your ${this.who}. Flying on alone`); f?.(); }
   }
+  _patience() { return DOWN; }
+  _counts() { const s = this.sim; return [s.wave, Math.round(s.score), s.kills, this.mine, this.theirs]; }
+  /** Look at a snapshot before it is used; false leaves the picture as it is. */
+  _accept() { return true; }
+  _wingDown() { this.sim._emit('message', 'Your wingman is down'); }
+  get holdFire() { return false; }
   shield() { return this.away || this.sim.time < this.safe; }
 
   // ---------------------------------------------------------------- sending
   _code(p) { if (!p) return 0; const me = this.host ? -1 : -2; return p === this.sim.player ? me : p === this.wing ? -3 - me : p.nid || 0; }   // -1 host, -2 guest, else bandit id
   _sendState() {
     const s = this.sim, q = s.player, b = [], m = [], fl = (p, x) => (p.alive ? ALIVE : 0) | (p.firing ? FIRE : 0) | (p.onGround ? GROUND : 0) | (x ? SAFE : 0);
-    if (this.host) for (const p of s.planes) if (p.team === 1 && p.alive && b.length < 16) { const a = pack(p, fl(p, false)); a.push(p.nid); b.push(a); }
+    if (this.host) for (const p of s.planes) if (p.team === 1 && p.alive && !p.wing && b.length < 16) { const a = pack(p, fl(p, false)); a.push(p.nid); b.push(a); }
     for (const x of s.missiles) if (!x.remote && m.length < 40) m.push([x.id, Math.max(0, ORDER.findIndex((k) => WEAPONS[k] === x.w)), r1(x.pos.x), r1(x.pos.y), r1(x.pos.z), r1(x.vel.x), r1(x.vel.y), r1(x.vel.z), this._code(x.owner), this._code(x.target), x.burning ? 1 : 0]);
-    this.send({ t: 's', n: ++this.seq, c: this.t, p: pack(q, fl(q, this.shield())), b, m, k: [s.wave, Math.round(s.score), s.kills, this.mine, this.theirs] }, true);
+    this.send({ t: 's', n: ++this.seq, c: this.t, p: pack(q, fl(q, this.shield()) | (this.away ? AWAY : 0)), b, m, k: this._counts() }, true);
   }
   /** A round or missile of ours reached an aircraft that lives on the other machine. */
   hit(p, amt, owner) {
@@ -123,16 +134,17 @@ export class Coop {
   _bandit(id) { for (const p of this.sim.planes) if (p.nid === id && p.team === 1 && p.alive) return p; return null; }
   _state(m) {
     if (m.n <= this.seen) return; this.seen = m.n; const s = this.sim; this.heard = this.clock();   // only flying counts: a stalled tab still answers pings
-    if (this.quiet) { this.quiet = false; s._emit('message', 'Wingman is back with you'); }
+    if (this.quiet) { this.quiet = false; s._emit('message', this.duel ? 'Your opponent is back' : 'Wingman is back with you'); }
     if (!this.synced) this.off = m.c - this.clock();
+    if (!this._accept(m)) return;
     const f = m.p[16], up = !!(f & ALIVE); let w = this.wing;
     if (!w) { if (!up) return; w = this._addWing(m.p); }
     this.wingSafe = !!(f & SAFE); if (up || w.alive) this._feed(w, m.p, m.c, up && !w.alive);
     if (w.alive && !up) {                                           // shot down or crashed
       const low = w.agl < 40; w.alive = false; w.wreck = !low; w.wreckT = 0; w.firing = false; w.health = 0; w.ab = 0;
-      s._emit('explode', s._v(w.pos.x, w.pos.y, w.pos.z), 1.3, low ? (s.world.isWater(w.pos.x, w.pos.z) ? 'water' : 'ground') : 'air'); s._emit('message', 'Your wingman is down');
-    } else if (!w.alive && up) { w.alive = true; w.wreck = false; s._emit('message', 'Your wingman is back in the air'); }
-    if (!this.host) {
+      s._emit('explode', s._v(w.pos.x, w.pos.y, w.pos.z), 1.3, low ? (s.world.isWater(w.pos.x, w.pos.z) ? 'water' : 'ground') : 'air'); this._wingDown();
+    } else if (!w.alive && up) { w.alive = true; w.wreck = false; if (!this.duel) s._emit('message', 'Your wingman is back in the air'); }
+    if (!this.host && !this.duel) {
       [s.wave, s.score, s.kills, this.theirs, this.mine] = m.k;
       for (const b of m.b) {
         const id = b[17]; if (this.dead.has(id)) continue; let p = this.foe.get(id);
@@ -163,9 +175,9 @@ export class Coop {
 
   // ---------------------------------------------------------------- aircraft flown on the other machine
   _addWing(a) {
-    const s = this.sim, p = this.wing = s._spawn('jet', 0, this.host ? 'Wingman' : 'Host', { x: a[0], y: a[1], z: a[2] }); p.remote = p.wing = true; p.net = null; p.ammo = 1e9; p.nid = 0;
-    if (!this.host && !(a[16] & GROUND)) { this._feed(p, a, this.t + this.off, true); if (p.pos.distanceTo(s.player.pos) > 1500) this._beside(s.player); }
-    s._emit('message', this.host ? 'Your wingman has joined' : 'Flying with the host'); this.waveT = Math.max(this.waveT, LEAD_IN); return p;
+    const s = this.sim, p = this.wing = s._spawn('jet', this.duel ? 1 : 0, this.duel ? 'Opponent' : this.host ? 'Wingman' : 'Host', { x: a[0], y: a[1], z: a[2] }); p.remote = p.wing = true; p.net = null; p.ammo = 1e9; p.nid = 0;
+    if (!this.host && !this.duel && !(a[16] & GROUND)) { this._feed(p, a, this.t + this.off, true); if (p.pos.distanceTo(s.player.pos) > 1500) this._beside(s.player); }
+    s._emit('message', this.duel ? 'Your opponent is here' : this.host ? 'Your wingman has joined' : 'Flying with the host'); this.waveT = Math.max(this.waveT, LEAD_IN); return p;
   }
   /** Take in a snapshot: remember it, estimate acceleration and turn rate, and keep the picture continuous. */
   _feed(p, a, c, snap) {
@@ -217,7 +229,7 @@ export class Coop {
   }
   respawn() {
     const s = this.sim, i = s.planes.indexOf(s.player); this.deadT = 0; if (i >= 0) s._remove(i);
-    const q = s.player = s._spawn('jet', 0, 'You', { ...this.home }), w = this.wing; q.throttle = q.spool = 0.8; s._arm(q); if (w && w.alive && !w.onGround) this._beside(q);
+    const q = s.player = s._spawn('jet', 0, 'You', { ...this.home }), w = this.wing; q.throttle = q.spool = 0.8; s._arm(q); if (w && w.alive && !w.onGround && !this.duel) this._beside(q);
     s.lock = 0; s.target = null; this.ctr = null; this.safe = s.time + SHIELD; s._emit('respawn');
   }
 

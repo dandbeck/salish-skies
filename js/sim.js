@@ -12,7 +12,7 @@ import { Sea, stepSwim, stepFloat, TOP, SAFE, BROKE } from './sim-sea.js';
 const V3 = THREE.Vector3;
 export const BULLET_SPEED = 1050;
 const BULLET_LIFE = 2.1, MAX_BULLETS = 1024;
-const WAVES = [1, 2, 2, 3, 3, 4, 4], AIR = ['ir', 'radar', 'rkt'];
+const WAVES = [1, 2, 2, 3, 3, 4, 4];
 
 /**
  * Where to point the nose so that rounds fired now meet the target. Writes a world point to `out`
@@ -101,16 +101,16 @@ export class Sim {
   }
 
   // ---------------------------------------------------------------- weapons
-  _arm(q) { q.stores = fullStores(); if (this.coop) q.stores.agm = q.stores.truck = 0; if (!WEAPONS[q.wpn]) q.wpn = 'ir'; q.ripple = 0; this._sync(q); }
+  _arm(q) { q.stores = fullStores(); if (this.coop) for (const k of ORDER) if (!this.coop.arms.includes(k)) q.stores[k] = 0; if (!WEAPONS[q.wpn]) q.wpn = 'ir'; q.ripple = 0; this._sync(q); }
   _sync(q) { q.missiles = q.stores[q.wpn]; q.hung = q.stores.ir + q.stores.radar; }
   selectWeapon(k) {
-    const q = this.player; if (!q.stores || !WEAPONS[k] || this.kids || q.wpn === k) return;
+    const q = this.player; if (!q.stores || !WEAPONS[k] || this.kids || q.wpn === k || this.coop && !this.coop.arms.includes(k)) return;
     q.wpn = k; this._sync(q); this.lock = 0; this.target = null; this._manualT = 0; this._emit('message', WEAPONS[k].name); this._emit('weapon', k);
   }
   /** Fire the selected weapon. A lock helps but is not needed. */
   _shoot(q) {
     const w = WEAPONS[q.wpn], M = this.mission; if (this.kids) { q.stores.truck = w.n; this._sync(q); }
-    if (q.onGround || (M && M._hot && !M._hot())) { this._emit('message', 'Weapons hold'); return; }
+    if (q.onGround || (M && M._hot && !M._hot()) || this.coop?.holdFire) { this._emit('message', 'Weapons hold'); return; }
     if (q.missiles <= 0) { this._emit('message', `${w.name}: none left`); return; }
     const t = this.lock >= 1 && this.target && this._lockable(this.target, w) ? this.target : null;
     if (w.seek === 'spot') { q.stores.truck--; this._sync(q); const o = this.ground.fire(q, this.kids ? this._kidAim(q) : q.aimOk ? q.aim : null); this._emit('truck', o); if (!this.kids) this._emit('message', 'Truck away!'); return; }
@@ -281,7 +281,7 @@ export class Sim {
     if (q.P.diver) { if (c.fire && !this._smk && this.sea) this.sea.call(); this._smk = !!c.fire; }                          // sonar
     if (q.kind === 'tutor') { if (c.fire && !this._smk) q.smoke = !q.smoke; this._smk = !!c.fire; }           // display smoke on and off
     if (q.P.orbiter && c.weapon) { c.weapon = 0; this._autoNext(); }
-    if (c.weapon) { const k = c.weapon; c.weapon = 0; if (q.stores) { const O = this.coop ? AIR : ORDER; this.selectWeapon(k === 'next' ? O[(O.indexOf(q.wpn) + 1) % O.length] : ORDER[k - 1]); } }
+    if (c.weapon) { const k = c.weapon; c.weapon = 0; if (q.stores) { const O = this.coop ? this.coop.arms : ORDER; this.selectWeapon(k === 'next' ? O[(O.indexOf(q.wpn) + 1) % O.length] : ORDER[k - 1]); } }
     if (c.time) { const d = c.time; c.time = 0; this._warpNext(d); }
     if (c.cycleTarget) { c.cycleTarget = false; this._cycle(); }
   }
@@ -561,7 +561,7 @@ export class Sim {
   _playerGun(h, c) {
     const q = this.player; q.firing = false;
     if (this.kids) { this._kidT = (this._kidT || 0) - h; if (c.fire && this._kidT <= 0) { this._kidT = 0.7; q.stores.truck = 9; this._sync(q); this._shoot(q); } return; }
-    if (!q.P.gunRate || !c.fire || q.onGround || q.ammo <= 0 || (this.mission && this.mission.locked)) return;
+    if (!q.P.gunRate || !c.fire || q.onGround || q.ammo <= 0 || (this.mission && this.mission.locked) || this.coop?.holdFire) return;
     q.firing = true;
     // slight aim assist: any enemy whose lead point is inside a small cone bends the rounds to it
     let best = null, bc = Math.cos(this.skill.assist);
@@ -765,7 +765,7 @@ export class Sim {
       }
       const w = WEAPONS[q.wpn] || WEAPONS.ir; if (q.stores) this._sight(q);
       const t = this.target; let ok = false;
-      if (t && t.hostile && this._lockable(t, w) && q.missiles > 0 && !q.onGround) {
+      if (t && t.hostile && this._lockable(t, w) && q.missiles > 0 && !q.onGround && !this.coop?.holdFire) {
         const x = t.pos.x - q.pos.x, y = t.pos.y - q.pos.y, z = t.pos.z - q.pos.z, R = Math.sqrt(x * x + y * y + z * z) + 1;
         ok = R < w.range && (x * q.ax[6] + y * q.ax[7] + z * q.ax[8]) / R > (this.lock >= 1 ? w.hold : w.cone);
         if (ok) {
@@ -808,7 +808,7 @@ export class Sim {
     const q = this.player; if (!q.alive || !q.P.missiles) return;
     if (this.kids) { if (q.ammo <= 0) q.ammo = q.P.ammo; return; }             // small children never run dry
     this._gndT = q.onGround && q.speed < 25 ? this._gndT + dt : 0; if (!(this._gndT > 2)) return; this._gndT = 0;
-    if (q.ammo < q.P.ammo || q.flares < q.P.flares || q.stores && (this.coop ? AIR : ORDER).some((k) => q.stores[k] < WEAPONS[k].n)) { this._refill(q); this._emit('message', 'Rearmed'); }
+    if (q.ammo < q.P.ammo || q.flares < q.P.flares || q.stores && (this.coop ? this.coop.arms : ORDER).some((k) => q.stores[k] < WEAPONS[k].n)) { this._refill(q); this._emit('message', 'Rearmed'); }
   }
 
   _waves(dt) {
