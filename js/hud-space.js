@@ -50,6 +50,7 @@ export class SpaceHud {
     }
     if (p.auto === 'home' && p.wait > 0 && !p.burning) rows.push(['BRAKE IN', clock(p.wait), AMBER]);
     if (on || p.auto === 'home') rows.push(['VANCOUVER', km(homeDistance(p)), WHITE]);
+    const due = sim.battle ? sim.battle.due : -1; if (due >= 0) rows.push(['NEXT SHIPS', due > 0 ? clock(due) : 'engine off', due > 0 ? WHITE : AMBER]);
     if (sim.orbital && sim.orbital.hits) rows.push(['TARGETS HIT', String(sim.orbital.hits), GREEN]);
     const bars = [['ROCKET FUEL', p.fuel, p.fuel < 0.15 ? AMBER : BLUE, on && !touch ? '+' + (deltaV(p) / 1000).toFixed(1) + ' km/s' : Math.round(p.fuel * 100) + '%']]; if (hot) bars.push(['HEAT', p.heat, p.heat > 0.8 ? RED : p.heat > 0.5 ? AMBER : GREEN, Math.round(p.heat * 100) + '%']);
     const title = p.P.orbiter ? AUTO_NAME[p.auto] || 'Manual' : p.burn > 0.05 ? 'Rocket lit' : p.pos.y > p.P.rocket.above ? 'Rocket ready' : 'Rocket: above 10 km', H = lh * (rows.length + 1.25) + bars.length * lh * 1.45 + 8;

@@ -38,16 +38,19 @@ const LAMPS = { skitter: [[0, 0.15, -4.7, 1.0], [-1.7, 0.1, -2.6, 0.55], [1.7, 0
 const SHAPES = { skitter, burr, maw };
 
 const BUBBLE_VS = 'varying vec3 vN, vV, vP; void main(){ vP = position; vec4 v = modelViewMatrix * vec4( position, 1. ); vN = normalize( normalMatrix * normal ); vV = normalize( -v.xyz ); gl_Position = projectionMatrix * v; }';
-const BUBBLE_FS = `uniform float uK, uGain, uT; uniform vec3 uDir, uCol; varying vec3 vN, vV, vP;
-void main(){ float r = pow( 1. - abs( dot( normalize( vN ), normalize( vV ) ) ), 2.2 ), d = distance( normalize( vP ), uDir ), w = exp( -d * d * 5. ), ring = exp( -pow( ( d - ( 1. - uK ) * 1.7 ) * 6., 2. ) );
-  float h = .7 + .3 * sin( vP.x * 23. + sin( vP.y * 19. + uT * 3. ) * 2. ) * sin( vP.z * 21. ); gl_FragColor = vec4( uCol * ( w * 2.4 * h + ring * 1.2 + r * .55 ) * uK * uGain, 0. ); }`;
-/** A shield that shows only where and when it is hit. */
+const BUBBLE_FS = `uniform vec4 uHit[4]; uniform float uGain, uT, uMilk; uniform vec3 uCol; varying vec3 vN, vV, vP;
+void main(){ vec3 p = normalize( vP ); float rim = pow( 1. - abs( dot( normalize( vN ), normalize( vV ) ) ), 2. ), core = 0., milk = 0., ring = 0., all = 0.;
+  for ( int i = 0; i < 4; i++ ) { float k = uHit[i].w; if ( k < .01 ) continue; float d = distance( p, uHit[i].xyz ), w = ( 1. - k ) * 2.1; core += exp( -d * d * 9. ) * k * k; milk += exp( -d * d * 1.7 ) * k; ring += exp( -pow( ( d - w ) * 6.5, 2. ) ) * k; all = max( all, k ); }
+  vec3 g = p * 15. + vec3( 0., uT * .7, 0. ); float veil = .5 + .5 * sin( g.x + 1.7 * sin( g.y * .8 ) ) * sin( g.y + 1.3 * sin( g.z * .9 ) ) * sin( g.z + 1.1 * sin( g.x * .7 ) ); veil = mix( .72, 1.15, veil );
+  float a = clamp( ( milk * .62 + ring * .45 ) * veil + core * .9 + rim * all * .55, 0., .93 ); vec3 c = mix( uCol, vec3( 1. ), clamp( core * 1.4 + milk * .8 + ring * .5, 0., 1. ) );
+  gl_FragColor = vec4( c * a * uGain * ( 1. + core * 1.6 ), a * uMilk ); }`;
+/** A shield that shows only where and when it is hit: it clouds over white at the spot, and rings run out from there. Up to four hits at a time. */
 export function bubble(col) {
-  const u = { uK: { value: 0 }, uGain: { value: 1 }, uT: { value: 0 }, uDir: { value: new THREE.Vector3(0, 0, 1) }, uCol: { value: new THREE.Color(col) } };
-  const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: BUBBLE_VS, fragmentShader: BUBBLE_FS, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }), o = new THREE.Mesh(once('bubble', () => new THREE.SphereGeometry(1, 40, 28)), m); o.renderOrder = 8; o.visible = false; o.u = u; return o;
+  const u = { uHit: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 1, 0)) }, uGain: { value: 1 }, uMilk: { value: 0.75 }, uT: { value: 0 }, uCol: { value: new THREE.Color(col) } };
+  const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: BUBBLE_VS, fragmentShader: BUBBLE_FS, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }), o = new THREE.Mesh(once('bubble', () => new THREE.SphereGeometry(1, 40, 28)), m); o.renderOrder = 8; o.visible = false; o.u = u; return o;
 }
 export function prepareAliens() { for (const k in SHAPES) once(k, SHAPES[k]); once('bubble', () => new THREE.SphereGeometry(1, 40, 28)); }
-const _q = new THREE.Quaternion();
+const _q = new THREE.Quaternion(), _v = new THREE.Vector3();
 export function createAlien(o) {
   const g = new THREE.Group(), m = paint(0.24, 0.25), k = o.kind, body = new THREE.Mesh(once(k, SHAPES[k]), m); g.add(body); const lamp = new THREE.MeshBasicMaterial({ toneMapped: false }), glow = [];
   for (const [x, y, z, r] of LAMPS[k]) { const e = new THREE.Mesh(once('lamp', () => new THREE.SphereGeometry(1, 14, 10)), lamp); e.position.set(x, y, z); e.scale.setScalar(r); g.add(e); glow.push(e); }
@@ -55,6 +58,6 @@ export function createAlien(o) {
   return { object: g, update(dt, exposure) {
     const E = Math.min(1.1, Math.max(0.18, 1 / (exposure || 1))), b = o.in < 1 ? Math.max(0, o.in) : 1, z = o.in < 1 ? 1 + (1 - b) * 7 : 1; g.visible = o.in > 0; g.position.copy(o.pos); g.quaternion.copy(o.quat); g.scale.set(b, b, b * z);      // arriving: stretched out of nowhere
     m.hot.value = o.hot; m.at.value.set(o.mark.x, o.mark.y, o.mark.z, o.K.big ? 13 : o.r * 0.4); const f = (0.75 + 0.25 * Math.sin(o.t * 3.1 + o.seed)) * (o.left > 0 ? 1.6 : 1); lamp.color.setRGB(0.3 * f * E * 3, 3.4 * f * E * 3, 2.5 * f * E * 3);
-    sh.visible = o.flash > 0.02; sh.u.uK.value = o.flash; sh.u.uGain.value = E * 2.2; sh.u.uT.value = o.t; sh.u.uDir.value.copy(o.dir).applyQuaternion(_q.copy(o.quat).invert());
+    sh.visible = o.flash > 0.02; sh.u.uGain.value = E * 2.4; sh.u.uT.value = o.t; _v.copy(o.dir).applyQuaternion(_q.copy(o.quat).invert()).divide(sh.scale).normalize(); sh.u.uHit.value[0].set(_v.x, _v.y, _v.z, o.flash);
   }, dispose() { m.dispose(); lamp.dispose(); sh.material.dispose(); g.removeFromParent(); } };
 }

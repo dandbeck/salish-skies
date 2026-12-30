@@ -12,7 +12,7 @@ const ZOOM = [
   [[0.36, -0.1, -5.9], [1, 0, 0]], [[0.08, 0.26, -5.9], [0, 1, 0]], [[0.08, -0.52, -5.9], [0, -1, 0]],
   [[0.6, 0.05, 6.2], [1, 0, 0]], [[0.12, 0.6, 6.2], [0, 1, 0]], [[0.12, -0.6, 6.2], [0, -1, 0]], [[3.2, -0.14, 2.2], [0, 1, 0]], [[3.2, -0.36, 2.2], [0, -1, 0]],
 ];
-const SETS = { raven: [RAVEN, 8, 1.6], zoom: [ZOOM, 4.6, 0.85] };
+const SETS = { raven: [RAVEN, 3.6, 0.5], zoom: [ZOOM, 2.4, 0.32] };
 
 const VS = `attribute vec3 aPos, aDir; attribute float aI, aSeed; uniform vec2 uSize; uniform float uTime; varying vec2 vQ; varying float vI;
 void main(){ vI = aI; vQ = position.xy; if ( aI < .02 ) { gl_Position = vec4( 2., 2., 2., 1. ); return; }
@@ -21,7 +21,7 @@ void main(){ vI = aI; vQ = position.xy; if ( aI < .02 ) { gl_Position = vec4( 2.
   c += s * position.x * uSize.y * ( .30 + 1.0 * u ) * ( .7 + .3 * aI ); gl_Position = projectionMatrix * vec4( c, 1. ); }`;
 const FS = `uniform float uGain; varying vec2 vQ; varying float vI;
 void main(){ float x = abs( vQ.x ), u = vQ.y, a = pow( max( 1. - x, 0. ), 1.6 ) * pow( 1. - u, 1.7 ) * smoothstep( 0., .04, u ), k = pow( max( 1. - x * 1.8, 0. ), 2. ) * pow( 1. - u, 5. );
-  gl_FragColor = vec4( ( vec3( .62, .80, 1. ) * a * 9. + vec3( 1., .97, .92 ) * k * 22. ) * min( vI * 1.4, 1. ) * uGain, 0. ); }`;
+  gl_FragColor = vec4( ( vec3( .62, .80, 1. ) * a * 4. + vec3( 1., .97, .92 ) * k * 16. ) * min( vI * 1.4, 1. ) * uGain, 0. ); }`;
 
 export const hasThrusters = (kind) => kind in SETS;
 /** `object` is separate from the ship's model, because the nose jets are also seen from the cockpit. */

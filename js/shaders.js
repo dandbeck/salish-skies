@@ -255,7 +255,7 @@ varying vec2 vUv; uniform sampler2D uColor,uDepth,uCl,uClAux; uniform mat4 uInvP
 ${SEA}
 float linDepth(float z){ return uNF.x*uNF.y/(uNF.y-z*(uNF.y-uNF.x)); }
 void main(){
-  float z=textureLod(uDepth,vUv,0.).r; vec4 c4=textureLod(uColor,vUv,0.); vec3 c=c4.rgb;
+  float z=textureLod(uDepth,vUv,0.).r; vec4 c4=textureLod(uColor,vUv,0.); vec3 c=c4.rgb, lit=c*uHi;      // lit: glows drawn over open space (jets, flames, shields, dust) leave no depth, and are put back at the end
   vec4 v=uInvPR*vec4(vUv*2.-1.,1.,1.); vec3 rd=normalize(v.xyz/v.w); vec4 vc=uInvPR*vec4(0.,0.,1.,1.); vec3 fw=normalize(vc.xyz/vc.w);
   bool isSky=z>=1.; float dist=isSky?1e6:linDepth(z)/dot(rd,fw);
   // depth-aware upsample of the half/quarter res volumetrics
@@ -309,7 +309,7 @@ void main(){
     }
     c=mix(lo,hi,uHi);
   }
-  c=c*cl.a+cl.rgb;
+  c=c*cl.a+cl.rgb; if(isSky) c+=lit;
   gl_FragColor=vec4(max(c,0.),!isSky&&c4.a<.985&&gk<.5?0.:1.);   // alpha 0 marks water: the edge smoother would comb its ripples into rows and columns
 }`;
 

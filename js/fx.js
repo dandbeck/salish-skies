@@ -158,11 +158,21 @@ export class Fx {
     on('bolt', (b) => { this.axis(F(b.pos, 0.07, 0.6, 0.2, HUE[b.hue], 1.6), b.vel, 3); F(b.pos, 0.09, 2.4, 0.9, HUE[b.hue], 0.8); }); on('foeBolt', (b) => F(b.pos, 0.1, 3 * b.big, 1, HUE[3], 0.9));
     on('shieldHit', (o, at) => { F(at, 0.12, 5, 2, [3, 14, 12]); spray(at, 4, [6, 24, 20], 34, 0.3); });
     on('hullHit', (o, at, v) => { F(at, 0.08, 5, 2.5, [24, 15, 8]); F(at, 0.2, 6, 3, [8, 1.6, 0.4]); spray(at, 11, [28, 14, 4], 36, 0.5, this._d.copy(v).normalize().negate().clone()); });
-    on('hurt', (at, deep) => { if (deep) { spray(at, 12, [28, 14, 4], 26, 0.4); F(at, 0.1, 2.6, 1.2, [20, 10, 4]); } else F(at, 0.12, 2.6, 1, [2, 7, 14], 0.7); });
+    on('hurt', (at, deep) => { if (deep) { spray(at, 12, [28, 14, 4], 26, 0.4); F(at, 0.1, 2.6, 1.2, [20, 10, 4]); } else spray(at, 5, [16, 22, 30], 22, 0.3); });
+    on('ram', (at, k) => { F(at, 0.14, 9 * k + 3, 4, [26, 17, 9]); F(at, 0.35, 12 * k + 3, 5, [9, 3, 0.8]); spray(at, 46 * k + 8, [30, 17, 6], 95 * k + 20, 0.9); for (let i = 0; i < 9 * k; i++) { const j = this.p(CHUNK, at.x, at.y, at.z, rnd(38), rnd(38), rnd(38), 1.2 + random(), 0.35 + random() * 0.5, 0.2, 0.7, 0.72, 0.7, 1); this.rv[j] = rnd(9); this.fi[j] = 0; } });
     on('arrive', (o) => { const s = o.K.big ? 5 : 1; F(o.pos, 0.55, 46 * s, 6 * s, [1.6, 9, 7]); this.axis(F(o.pos, 0.35, 3 * s, 1, [8, 26, 22]), o.vel, 90 * s); });
     on('rocketEnd', (m, hit) => { const s = m.M.size, x = m.pos.x, y = m.pos.y, z = m.pos.z; if (!hit) { F(m.pos, 0.2, 6, 2, m.foe ? HUE[3] : [10, 6, 3]); return; } if (m.foe) { F(m.pos, 0.25, 20, 8, [3, 14, 3]); spray(m.pos, 22, [8, 26, 6], 55, 0.6); } else this.burst(x, y, z, 0.35 + 0.45 * s, 'missile'); });
     on('foeDown', (o) => { const p = o.pos, s = o.K.boom; if (!o.K.big) { this.burst(p.x, p.y, p.z, s, o.mine ? 'sat' : 'thrum'); if (!o.mine) { F(p, 0.8, 44 * s, 12 * s, [0.8, 6, 5]); spray(p, 26, [6, 24, 19], 80, 1.2); } return; }
       for (let i = 0; i < 6; i++) { const w = this._v.set(rnd(16), rnd(16), -55 + i * 22).applyQuaternion(o.quat).add(p); this.burst(w.x, w.y, w.z, 2.2 + random() * 1.4, 'thrum'); } F(p, 1.6, 230, 60, [1.5, 9, 7.5]); spray(p, 90, [8, 26, 20], 170, 2.4); });
+  }
+  /** Boost: three long flames with bright knots in them, built of camera-facing glows so that they are fat from behind as well as from the side, and streaks left hanging in the ship's wake. */
+  boostFx(p, T, dt) {
+    const on = p.alive && T.me.burning ? 1 : 0, k = (this.bst = (this.bst || 0) + (on - (this.bst || 0)) * (1 - exp(-dt * (on ? 14 : 7)))); if (k < 0.03 || !p.alive) return; const K = this.u.uBolt.value, t = this.frame, v = this._v, A = p.ax;
+    for (const [X, Y, Z, s] of [[0, 0.3, 7.6, 1.25], [0.95, -0.12, 7.1, 0.8], [-0.95, -0.12, 7.1, 0.8]]) for (let i = 0; i < 16; i++) {
+      const q = i / 16, z = Z + q * 11 * s * k + 0.12 * sin(t * 1.9 + i), j = 0.10 * q, knot = 0.72 + 0.28 * cos(i * 1.2), f = (1 - q) ** 1.6 * 0.55 * k * (0.85 + random() * 0.3); v.set(X + rnd(j), Y + rnd(j), z).applyQuaternion(p.quat).add(p.pos);
+      this.glow(v.x, v.y, v.z, s * (0.62 - 0.30 * q), 15 * knot, 17 * knot, 22 * knot, f * K); this.glow(v.x, v.y, v.z, s * (1.5 + 0.9 * q), 7, 3.2, 1.6, f * K * 0.22); }
+    v.set(0, 0.1, 8.5).applyQuaternion(p.quat).add(p.pos); this.glow(v.x, v.y, v.z, 5, 3, 1.7, 1.5, k * K * (0.22 + random() * 0.06));
+    if (on) for (const s of [-1, 1]) { v.set(s * 0.95, 0, 14).applyQuaternion(p.quat).add(p.pos); this.trail(p, 20 + s, v.x, v.y, v.z, 7 / this.lod, (x, y, z, a) => { const g = this.p(GLOW, x + rnd(0.5), y + rnd(0.5), z + rnd(0.5), -A[6] * 30, -A[7] * 30, -A[8] * 30, 0.55, 0.6, 0.12, 3.4 * K, 2.3 * K, 3.0 * K, 1); this.age[g] = dt * a; this.fi[g] = 0; this.axis(g, p.vel, 5); }); }
   }
   /** An explosion with no air round it: nothing slows down much, nothing falls, no smoke hangs about. */
   burst(x, y, z, s, kind) {
@@ -273,6 +283,8 @@ export class Fx {
       const T = sim.battle; if (T && T.active) {
         for (const m of T.missiles) { v.set(0, 0, 1.6 * m.M.size).applyQuaternion(m.quat).add(m.pos); const K = u.uBolt.value, s = m.M.size, f = 0.8 + random() * 0.4, c = m.foe ? [2, 13, 1.6] : [13, 9, 6]; this.glow(v.x, v.y, v.z, (m.foe ? 3.6 : 1.5) * s * f, c[0] * 2, c[1] * 2, c[2] * 2, K); this.glow(v.x, v.y, v.z, 7 * s * f, c[0], c[1], c[2], K * 0.16);
           this.trail(m, 0, v.x, v.y, v.z, 7 / lod, (x, y, z, k) => { const g = this.p(GLOW, x, y, z, rnd(1), rnd(1), rnd(1), 0.7, 0.75 * s, 0.25 * s, (m.foe ? 0.6 : 2.2) * K, (m.foe ? 4.5 : 2.6) * K, (m.foe ? 0.6 : 3.4) * K, 1); this.age[g] = dt * k; this.fi[g] = 0; this.axis(g, m.vel, 4.5); }); }
+        this.boostFx(sim.player, T, dt);
+        for (const o of T.foes) if (o.state === 'approach' && o.in > 0) { const d = o.pos.distanceTo(C), K = u.uBolt.value, V = o.vel.length(), s = max(o.r * 0.8, d * 0.0055), w = v.copy(o.vel).multiplyScalar(-(o.r + s * 3) / (V || 1)).add(o.pos); this.glow(w.x, w.y, w.z, s * 1.2, 9, 26, 22, K * (0.8 + random() * 0.4)); this.axis(this.glow(w.x, w.y, w.z, s * 0.8, 3, 12, 10, K), o.vel, max(60, d * 0.022) * clamp(V / 500)); }      // drives burning, seen from far off
         for (const d of T.decoys) { const k = clamp(1.3 - d.age / 2.6) * (0.7 + random() * 0.5) * u.uBolt.value; this.glow(d.pos.x, d.pos.y, d.pos.z, 1.4, 24, 17, 26, k); this.glow(d.pos.x, d.pos.y, d.pos.z, 8, 2, 1.2, 2.6, k); }
       }
       for (const e of this.deb) if (e.on) {

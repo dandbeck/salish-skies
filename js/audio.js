@@ -220,11 +220,12 @@ export class GameAudio {
     this._set(this.cabinG.gain, wet ? 0.55 : inside ? 1.15 - 0.35 * seal : 1, 0.1);
     this._set(this.deep.g.gain, wet ? 0.34 : 0, 0.15); this._set(this.flow.g.gain, wet ? clamp(v / 75, 0, 1.4) ** 1.5 * 0.13 : 0, 0.15); this._set(this.flow.f.frequency, 260 + v * 6, 0.15); if (wet && sim.sea) this._whales(sim, p); if (p && (p.skim || p.float && v > 5) && this._ok('skimr', p.skim ? 0.07 : 0.11)) this._burst({ f0: 700 + v * 9 + Math.random() * 500, f1: 420, q: 0.35, gain: clamp(v / 110, 0.2, 0.9), atk: 0.03, dur: 0.30 });
 
-    const J = live && !cess ? (inside ? (p.burn > 0.02 ? 0.85 : 0.12 + 0.88 * thin) : Math.max(0.04, thin)) : 0, pw = rpm * rpm;
-    this._set(this.jRumble.g.gain, J * (0.14 + 0.36 * pw)); this._set(this.jRumble.f.frequency, 130 + 330 * rpm);
+    const J = live && !cess ? (inside ? (p.burn > 0.02 ? 0.85 : 0.12 + 0.88 * thin) : Math.max(0.04, thin, p.burn > 0.02 ? 0.7 : 0)) : 0, pw = rpm * rpm;      // the rocket is heard through the hull, from outside too: the player's own ship is never silent
+    const roar = J && sim.battle && sim.battle.active && sim.battle.me.burning ? 1 : 0;
+    this._set(this.jRumble.g.gain, J * (0.14 + 0.36 * pw + 0.7 * roar)); this._set(this.jRumble.f.frequency, 130 + 330 * rpm);
     this._set(this.jBody.g.gain, J * (0.03 + 0.17 * pw)); this._set(this.jBody.f.frequency, 380 + 900 * rpm);
-    this._set(this.jHiss.g.gain, J * (0.008 + 0.035 * pw));
-    this._set(this.jab.g.gain, J * ab * 0.8, 0.09); this._set(this.jab.f.frequency, 260 + 420 * ab, 0.1);
+    this._set(this.jHiss.g.gain, J * (0.008 + 0.035 * pw + 0.1 * roar));
+    this._set(this.jab.g.gain, J * ab * (0.8 + 0.9 * roar), 0.06); this._set(this.jab.f.frequency, 260 + 420 * ab + 650 * roar, 0.1);
     this._set(this.jCrackAm.gain, J * ab * 0.9, 0.09); this._set(this.jCrack.g.gain, J * ab * 0.5, 0.09);
     this._set(this.whine.gain, J * (0.02 + 0.03 * rpm) * (1 - 0.45 * ab));
     const wf = 0.25 + 0.75 * rpm;
@@ -430,10 +431,14 @@ export class GameAudio {
     on('bolt', (b, gun, side) => { if (side > 0 && this._ok('pew', 0.05)) { const [g, r] = { rivet: [0.5, 1.12], riptide: [0.46, 1.42], splitter: [0.72, 0.78] }[gun]; this._play('blaster', g, 0, r * (0.98 + Math.random() * 0.04)); } });
     on('foeBolt', (b) => { const w = at(b.pos, 260); if (w.a > 0.06 && this._ok('fpew', 0.06)) this._play('blaster', 0.34 * w.a, w.pan, 0.62 + Math.random() * 0.05); });
     on('shieldHit', (o, p) => { const w = at(p, 500); if (this._ok('sh', 0.06)) this._burst({ f0: 2600, f1: 900, q: 4, gain: 0.22 * w.a, dur: 0.16, pan: w.pan }); }); on('hullHit', (o, p) => { const w = at(p, 500); if (this._ok('zap', 0.05)) this._play('strike', 0.3 * w.a, w.pan, 0.94 + Math.random() * 0.12); });
-    on('hurt', (p, deep) => { if (!this._ok('hurt', 0.05)) return; const w = this._where(p); if (deep) { this._thump(150, 48, 0.8, 0.18, 0, 'triangle'); this._burst({ f0: 2600, f1: 700, q: 2, gain: 0.5, dur: 0.16, pan: w.pan }); } else { this._thump(320, 140, 0.32, 0.16); this._burst({ f0: 1500, f1: 3200, q: 5, gain: 0.26, dur: 0.2, pan: w.pan }); } });
+    on('hurt', (p, deep) => { if (!this._ok('hurt', deep ? 0.05 : 0.09)) return; const w = this._where(p); if (deep) { this._thump(150, 48, 0.8, 0.18, 0, 'triangle'); this._burst({ f0: 2600, f1: 700, q: 2, gain: 0.5, dur: 0.16, pan: w.pan }); } else { const r = 0.92 + Math.random() * 0.16;      // the shield takes it: a heavy hum bending down, a wash of static, a few sparks crawling away
+        this._thump(150 * r, 58, 0.75, 0.42, 0, 'triangle'); this._thump(233 * r, 96, 0.26, 0.55, 0.01, 'sawtooth'); this._burst({ f0: 3600 * r, f1: 420, q: 0.8, gain: 0.42, atk: 0.004, dur: 0.5, pan: w.pan * 0.7 }); this._burst({ f0: 700, f1: 260, q: 2.5, gain: 0.3, atk: 0.02, dur: 0.6, pan: w.pan * 0.4 }); for (let i = 0; i < 3; i++) this._burst({ f0: 4200 + Math.random() * 2600, q: 3, gain: 0.13, atk: 0.001, dur: 0.03, at: 0.08 + i * 0.07 + Math.random() * 0.05, pan: w.pan }); } });
+    on('shieldDown', () => { if (this._ok('shd', 0.3)) { this._thump(420, 60, 0.6, 0.7, 0, 'sawtooth'); this._burst({ f0: 2600, f1: 160, q: 0.8, gain: 0.5, atk: 0.01, dur: 0.8 }); } });
     on('rocket', (m) => { const w = m.foe ? at(m.pos, 500) : { a: 1, pan: 0 }; if (!this._ok('rkt', 0.05)) return; if (!m.foe) this._thump(120, 45, 0.45, 0.18); this._burst({ f0: m.foe ? 700 : 2400, f1: m.foe ? 1900 : 420, q: m.foe ? 3 : 0.6, gain: 0.5 * w.a, atk: 0.03, dur: 1.1, pan: w.pan }); });
     on('rocketEnd', (m, hit) => { if (hit) this.spaceBoom({ pos: m.pos, r: 8 * m.M.size, quiet: true }); }); on('foeDown', (o) => this.spaceBoom({ pos: o.pos, r: o.K.big ? 40 : o.r, quiet: o.mine })); on('decoy', (d) => this.flare(null));
     on('arrive', (o) => { const w = at(o.pos, 1800); if (this._ok('arr', 0.1)) { this._thump(60, 210, 0.5 * w.a, 0.5); this._burst({ f0: 300, f1: 4200, q: 1.2, gain: 0.4 * w.a, atk: 0.2, dur: 0.5, pan: w.pan }); } });
+    on('boost', (b) => { if (!this._ok('boost' + b, 0.15)) return; if (b) { this._thump(95, 30, 1.2, 0.55); this._thump(52, 24, 0.9, 0.9, 0.05); this._burst({ buf: this.brown, type: 'lowpass', f0: 240, f1: 2600, gain: 1.1, atk: 0.05, dur: 0.8, rate: 1.4 }); this._burst({ f0: 500, f1: 4200, q: 0.6, gain: 0.4, atk: 0.12, dur: 0.6 }); } else this._burst({ f0: 2200, f1: 240, q: 0.6, gain: 0.34, atk: 0.02, dur: 0.6 }); });
+    on('ram', (at, k) => { this._thump(130, 32, 1.3 * k + 0.2, 0.5, 0, 'triangle'); this._burst({ buf: this.brown, type: 'lowpass', f0: 1500, f1: 140, gain: 1.3 * k, dur: 0.6 }); for (let i = 0; i < 4; i++) this._burst({ f0: 900 + Math.random() * 2200, f1: 400, q: 7, gain: 0.5 * k, atk: 0.002, dur: 0.12 + Math.random() * 0.25, at: i * 0.05 + Math.random() * 0.04, pan: Math.random() - 0.5 }); });
     on('contact', () => { [392, 370, 392, 587].forEach((f, i) => this.blip(f, 0.22, 0.1, i * 0.2)); }); on('battle', (b) => { if (b) [196, 294, 440].forEach((f, i) => this._thump(f, f, 0.22, 0.4, i * 0.11, 'sawtooth')); }); on('battleWon', () => { [392, 494, 587, 784].forEach((f, i) => this.blip(f, 0.4, 0.11, i * 0.13)); });
   }
   pew() { if (!this.ctx || !this._ok('pew', 0.05)) return; this._side = -(this._side || 1); this._play('blaster', 0.72, 0.12 * this._side, 0.985 + Math.random() * 0.03); }

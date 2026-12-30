@@ -68,7 +68,7 @@ export class Sim {
   on(type, cb) { (this._cb[type] || (this._cb[type] = [])).push(cb); return () => { const l = this._cb[type], i = l.indexOf(cb); if (i >= 0) l.splice(i, 1); }; }
   /** Flown by a person: the player, or in co-op the aircraft on the other machine. */
   _human(p) { return p === this.player || !!p.wing; }
-  _emit(type, a, b, c) { const l = this._cb[type]; if (l) for (let i = 0; i < l.length; i++) l[i](a, b, c); }
+  _emit(type, a, b, c, d) { const l = this._cb[type]; if (l) for (let i = 0; i < l.length; i++) l[i](a, b, c, d); }
   _v(x, y, z) { const v = this._ev[this._evI = (this._evI + 1) & 15]; return v.set(x, y, z); }
 
   // ---------------------------------------------------------------- setup

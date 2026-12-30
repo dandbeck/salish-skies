@@ -275,7 +275,7 @@ export class Input {
         if (e.code === 'Escape' && !e.repeat) this._emit('pause');
         return;
       }
-      if (this.ask && this.visible && (e.code === 'KeyY' || e.code === 'KeyN')) { e.preventDefault(); if (!e.repeat) this.controls.answer = e.code === 'KeyY' ? 1 : -1; return; }
+      if (this.visible && (this.ask && e.code === 'KeyN' || (this.ask || this.lure) && e.code === 'KeyY')) { e.preventDefault(); if (!e.repeat) this.controls.answer = e.code === 'KeyY' ? 1 : -1; return; }
       const B = this.battle, act = B && e.code in BATTLE_ACT ? BATTLE_ACT[e.code] : KEYMAP[e.code], edge = act ? 0 : B && BATTLE_EDGE[e.code] || EDGEMAP[e.code], ui = UIMAP[e.code];
       if (!act && !edge && !ui) return;
       if ((e.ctrlKey || e.altKey) && !act) return;          // leave browser shortcuts alone
@@ -498,7 +498,7 @@ export class Input {
       if (Number.isFinite(pl.throttle)) this.setThrottle(pl.throttle);
       if (pl.kind && pl.kind !== this.kind) this.setAircraft(pl.kind);
     }
-    { const B = sim && sim.battle; this.setBattle(!!B && B.active); this.ask = !!B && B.state === 'hail'; }
+    { const B = sim && sim.battle; this.setBattle(!!B && B.active); this.ask = !!B && B.state === 'hail'; this.lure = !!B && B.due >= 0; }      // Y while waiting calls them at once
     this._pollPad(dt);
     if (!this.visible) return;
 

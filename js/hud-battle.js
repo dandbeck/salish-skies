@@ -4,12 +4,12 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), MINT = '#8dffd9', WHITE 
 
 /** One line of help, fading out once the first fights are behind you. */
 export function battleTip(B, K, touch) {
-  if (B.wins > 1 || B.state !== 'fight') return ''; const t = B.time, big = B.target && B.target.K.big;
+  if (B.wins > 1 || B.state !== 'fight') return ''; const t = B.time, big = B.target && B.target.K.big; if (B.foes.length && B.foes.every((o) => o.state === 'approach')) return B.wave > 1 ? '' : 'Protect the Earth. Follow the arrow and meet them';
   if (B.me.hitT < 3 && B.incoming.length) return `Missile coming! ${K.decoy} drops decoys, then turn hard`;
-  if (t < 7) return touch ? 'Steer onto the small ring ahead of the target and hold fire' : 'Put the cross on the small ring ahead of the target and hold ' + (K.fire || 'Space');
-  if (t < 13) return `Keep the target in front until the marks close, then ${K.missile} fires a missile`;
-  if (t < 19) return `${K.boost} is boost. The throttle sets your speed${K.slide ? `, ${K.slide} slides sideways` : ''}`;
-  if (big && t < 60) return 'Too big for small missiles. Riptide for its shield, then Splitter or an Orca'; return '';
+  if (t < 24) return touch ? 'Steer onto the small ring ahead of the target and hold fire' : 'Put the cross on the small ring ahead of the target and hold ' + (K.fire || 'Space');
+  if (t < 32) return `Keep the target in front until the marks close, then ${K.missile} fires a missile`;
+  if (t < 40) return `${K.boost} is boost. The throttle sets your speed${K.slide ? `, ${K.slide} slides sideways` : ''}`;
+  if (big && t < 90) return 'Too big for small missiles. Riptide for its shield, then Splitter or an Orca'; return '';
 }
 
 export class BattleHud {
@@ -22,7 +22,7 @@ export class BattleHud {
       if (T && B.aimed) this.lead(B, p, T); this.cross(B, p, T);
     }
     this.scope(sim, p, B); this.ship(B, m, p, touch); this.arms(B, m, touch, keys); if (T && alive) this.info(T, p, touch);
-    const N = B.plan.length, top = touch ? S.t + 22 : S.t + 26; if (B.state === 'fight') { if (!(L.cockpit && H._tip)) H._text(`${B.foes.length ? B.foes.length + (B.foes.length > 1 ? ' SHIPS' : ' SHIP') : 'CLEAR'}   WAVE ${Math.max(1, B.wave)} OF ${N}`, H.w / 2, top, L.f1 * 1.05, WHITE, 'center'); }
+    const N = B.plan.length, top = touch ? S.t + 22 : S.t + 26; if (B.state === 'fight') { if (!(L.cockpit && H._tip)) H._text(`${B.foes.length ? B.foes.length + (B.foes.length > 1 ? ' SHIPS' : ' SHIP') + (B.foes.every((o) => o.state === 'approach') ? ' COMING, ' + this.range(Math.min(...B.foes.map((o) => o.pos.distanceTo(p.pos)))) : '') : 'CLEAR'}   WAVE ${Math.max(1, B.wave)} OF ${N}`, H.w / 2, top, L.f1 * 1.05, WHITE, 'center'); }
     else if (B.state === 'won') { H._text('SKY CLEAR', H.w / 2, H.h * 0.27, L.f3 * 1.7, MINT, 'center', true); H._text(`${B.down} down, ${B.shots ? Math.round(100 * B.hits / B.shots) : 0}% of shots on target`, H.w / 2, H.h * 0.27 + L.f3 * 1.7, L.f2, WHITE, 'center', true); }
     if (B.incoming.length && alive && (H._time * 3 % 1) < 0.7) H._text('MISSILE', H.w / 2, L.y0 + L.hy * 0.62, L.f3 * 1.1, RED, 'center');
   }
@@ -71,7 +71,7 @@ export class BattleHud {
     const x = H.w - S.r - 24, W = 206 * u, sm = L.f1 * 1.65; let y = H.h - S.b - 28; if (L.cockpit) this.dark(x - W, y - sm * 7.4, W + 12, sm * 7.4 + 16);
     const row = (n, v, on, col) => { if (on) { c.beginPath(); c.rect(x - W + 8, y - sm / 2, W, sm); c.fillStyle = 'rgba(141,255,217,.13)'; c.fill(); H._ink(col, 1.2); } c.globalAlpha = on ? 1 : 0.66; H._text(n.toUpperCase(), x - W + 18, y, L.f1, col); H._text(v, x, y, L.f1 * 1.08, col, 'right'); c.globalAlpha = 1; y -= sm; };
     row('Decoys', String(m.decoys), false, m.decoys ? WHITE : AMBER); y -= 4; for (let i = M.length - 1; i >= 0; i--) row(MISSILES[M[i]].name, String(m.ammo[i]), i === m.msl, !m.ammo[i] ? AMBER : i === m.msl && B.lock >= 1 ? RED : WHITE);
-    H._text(`${keys.missile} fire   ${keys.next} next`, x, y, L.f1 * 0.9, WHITE, 'right', true); y -= sm * 1.1; for (let i = G.length - 1; i >= 0; i--) row(GUNS[G[i]].name, '', m.linked || i === m.gun, HUE[GUNS[G[i]].hue]); H._text(`${keys.gun} next gun`, x, y, L.f1 * 0.9, WHITE, 'right', true);
+    H._text(`${keys.missile} fire   ${keys.next} next`, x, y, L.f1 * 0.9, WHITE, 'right', true); y -= sm * 1.1; for (let i = G.length - 1; i >= 0; i--) row(GUNS[G[i]].name, '', m.linked || i === m.gun, HUE[GUNS[G[i]].hue]); H._text(m.linked ? `Both, half speed each   ${keys.gun} next` : `${keys.gun} next gun`, x, y, L.f1 * 0.9, WHITE, 'right', true);
   }
   info(T, p, touch) { const H = this.h, L = H.L, S = H.safe, u = L.u; if (touch) return; const w = 176 * u, x = H.w - S.r - 24 - w, y = S.t + 34, f = L.f1; H._plate(x - 12, y - f * 1.3, w + 24, f * 7.4, 7); H._text(T.name.toUpperCase(), x, y, L.f2 * 1.1, RED, 'left', true); H._text(this.range(T.pos.distanceTo(p.pos)), x + w, y, f, WHITE, 'right'); H._text('SHIELD', x, y + f * 1.9, f * 0.9, WHITE); this.bar(x, y + f * 2.7, w, T.sh / T.shMax, MINT); H._text('HULL', x, y + f * 4.1, f * 0.9, WHITE); this.bar(x, y + f * 4.9, w, T.hull / T.hullMax, AMBER); }
 }

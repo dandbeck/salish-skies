@@ -29,7 +29,7 @@ if (on('b')) { // CF-104X zoom: level at 11 km flat out, then pull to a steep cl
   run(s, ctl({ throttle: 0.3 }), 200, () => p.pos.y < 6000); check('and flies again below', p.alive && p.grip > 0.99, `${km(p.pos.y)} km, ${p.speed.toFixed(0)} m/s`);
 }
 if (on('a')) { // coasting orbit is steady
-  const s = mk('raven', { x: 0, z: 0, y: 300000, heading: 1, speed: X.orbitSpeed(300000) }), p = s.player, c = ctl({ throttle: 0 }); let lo = 1e9, hi = 0, far = false, back = false, n = 0; const T = X.orbit(300000, X.orbitSpeed(300000), 0).period; s.warp = 100;
+  const s = mk('raven', { x: 0, z: 0, y: 300000, heading: 1, speed: X.orbitSpeed(300000) }), p = s.player, c = ctl({ throttle: 0 }); s.battle.t = 1e9; let lo = 1e9, hi = 0, far = false, back = false, n = 0; const T = X.orbit(300000, X.orbitSpeed(300000), 0).period; s.warp = 100;
   run(s, c, T / 100 * 1.02, () => { lo = Math.min(lo, p.pos.y); hi = Math.max(hi, p.pos.y); if (p.far) far = true; if (far && !p.far) back = true; n++; });
   check('orbit stays round for a full turn', hi - lo < 300 && far && back, `${km(lo)} to ${km(hi)} km, left the map ${far}, came back ${back}`); check('and comes back over the start', X.homeDistance(p) < 9e5, `${km(X.homeDistance(p))} km from YVR`);
 }

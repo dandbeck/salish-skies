@@ -106,10 +106,14 @@ Canopy motor whine + clunk/seal (air gets muffled as canopy closes), engine spoo
 - `Fx.carry` moves live particles along with a space aircraft. Particles started during `sim.update` have age 0 and are left where they are.
 
 ## Battle in space (js/sim-battle.js, js/battle-view.js, js/aliens.js, js/hud-battle.js)
-- `sim.battle` exists whenever `sim.orbital` does. `state`: `quiet`, `hail` (waiting for an answer), `arming` (yes was said, the host shows the weapon panel and calls `begin(loadout)` or `decline()`), `fight`, `won`, `lost`. `active` covers the last three.
+- `sim.battle` exists whenever `sim.orbital` does. `state`: `quiet`, `hail` (waiting for an answer), `arming` (yes was said, the host shows the weapon panel and calls `begin(loadout)` or `decline()`), `fight`, `won`, `lost`. `active` covers the last three. `due` is the wait for the next contact in real seconds: it runs on through sped-up time and burns, and a contact sets time back to normal. `controls.answer = 1` while waiting calls them at once.
 - While `active`, orbital mechanics are off: `Battle.step` flies the ship in plain world coordinates instead of `stepPilot`, `Orbital` and `_space` do not run, time stays normal, and `Fx.carry` is off. `begin` stores the orbital velocity in `keep`, `end` gives it back, scaled for any change of height, so the orbit keeps its shape. `leave()` breaks off, `retry()` starts the same encounter again.
 - Extra controls: `answer` (1 yes, -1 no), `burn` (held), `sx`, `sy` (-1..1, slide right and up), edges `stop match leave power`. `gear`, `flaps`, `weapon` and `flare` mean next gun, both guns, next missile or reactor power (a number 1 to 4), and decoys. `Input.setBattle` changes keys and phone buttons.
 - `GUNS`, `MISSILES`, `FOES`, `ENCOUNTERS`, `SKILLS` and `SHIP` hold the numbers. At most `SKILLS.tokens` enemies press the attack at once, and one that breaks off runs with its tail showing so that it can be chased. Shots fired within `SHIP.assist` of the lead mark are helped onto it.
+- New waves start `FAR` metres out, high on the side away from the Earth, in state `approach`: a fast run in, no shooting. Ramming (`_apart`) hurts both ships by closing speed; `hurt(dmg, at, through)` lets part of it past the shield.
+- `step` moves `player.M` by the ship's velocity times `SWEEP`, so that the Earth visibly rolls by; `far` is set for the fight. Dust and drifting rocks (battle-view.js) are for the eye only.
+- `hurt` carries (pos, reachedHull, side, taken by the shield); also `ram`(pos, 0..1) `boost`(on) `shieldDown`(side) `close`(foe).
+- Glows in `engine.objects` leave no depth. Over open space the composite pass adds them back (`lit` in COMPOSITE, by `uHi`); below about 7 km it does not, so effects there belong in fx.js.
 - Events: `contact`(info) `contactGone` `engage`(info) `battle`(on, how, stats) `battleWon` `arrive`(foe) `bolt`(b, gun, side) `foeBolt`(b, foe) `shieldHit`(foe, pos) `hullHit`(foe, pos, vel) `foeDown`(foe) `hurt`(pos, reachedHull, side) `rocket`(m) `rocketEnd`(m, hit) `decoy`(d).
 - The Thrum, their ships and the weapons are this game's own inventions; keep it that way when adding more.
 

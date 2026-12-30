@@ -81,7 +81,7 @@ export class Hud {
       } else if (by) this._hit = 0.22;
     });
     on('kill', (plane, by) => { if (by) this._killT = 1.1; });
-    on('hurt', (at, deep) => { const a = sim.player.ax, p = sim.player.pos, x = at.x - p.x, y = at.y - p.y, z = at.z - p.z; this._ouch = Math.max(this._ouch, deep ? 1 : 0.35); this._ouchA = Math.atan2(x * a[0] + y * a[1] + z * a[2], x * a[6] + y * a[7] + z * a[8]); });
+    on('hurt', (at, deep) => { const a = sim.player.ax, p = sim.player.pos, x = at.x - p.x, y = at.y - p.y, z = at.z - p.z; this._ouch = Math.max(this._ouch, deep ? 1 : 0.18); this._ouchA = Math.atan2(x * a[0] + y * a[1] + z * a[2], x * a[6] + y * a[7] + z * a[8]); });
     on('hullHit', () => { this._hit = 0.16; }); on('shieldHit', () => { this._hit = 0.08; }); on('foeDown', (o) => { if (!o.mine) this._killT = 1.1; });
     on('message', (t) => this.message(t && t.text ? t.text : t));
     on('radio', (r) => { if (r) this.radio(r.from, r.text); });
