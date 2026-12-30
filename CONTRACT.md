@@ -105,6 +105,18 @@ Canopy motor whine + clunk/seal (air gets muffled as canopy closes), engine spoo
 - Sound: `js/laser-sound.js` bakes sample buffers with plain arithmetic the first time a laser ship flies.
 - `Fx.carry` moves live particles along with a space aircraft. Particles started during `sim.update` have age 0 and are left where they are.
 
+## Battle in space (js/sim-battle.js, js/battle-view.js, js/aliens.js, js/hud-battle.js)
+- `sim.battle` exists whenever `sim.orbital` does. `state`: `quiet`, `hail` (waiting for an answer), `arming` (yes was said, the host shows the weapon panel and calls `begin(loadout)` or `decline()`), `fight`, `won`, `lost`. `active` covers the last three.
+- While `active`, orbital mechanics are off: `Battle.step` flies the ship in plain world coordinates instead of `stepPilot`, `Orbital` and `_space` do not run, time stays normal, and `Fx.carry` is off. `begin` stores the orbital velocity in `keep`, `end` gives it back, scaled for any change of height, so the orbit keeps its shape. `leave()` breaks off, `retry()` starts the same encounter again.
+- Extra controls: `answer` (1 yes, -1 no), `burn` (held), `sx`, `sy` (-1..1, slide right and up), edges `stop match leave power`. `gear`, `flaps`, `weapon` and `flare` mean next gun, both guns, next missile or reactor power (a number 1 to 4), and decoys. `Input.setBattle` changes keys and phone buttons.
+- `GUNS`, `MISSILES`, `FOES`, `ENCOUNTERS`, `SKILLS` and `SHIP` hold the numbers. At most `SKILLS.tokens` enemies press the attack at once, and one that breaks off runs with its tail showing so that it can be chased. Shots fired within `SHIP.assist` of the lead mark are helped onto it.
+- Events: `contact`(info) `contactGone` `engage`(info) `battle`(on, how, stats) `battleWon` `arrive`(foe) `bolt`(b, gun, side) `foeBolt`(b, foe) `shieldHit`(foe, pos) `hullHit`(foe, pos, vel) `foeDown`(foe) `hurt`(pos, reachedHull, side) `rocket`(m) `rocketEnd`(m, hit) `decoy`(d).
+- The Thrum, their ships and the weapons are this game's own inventions; keep it that way when adding more.
+
+## Thrusters (js/thrusters.js)
+- `player.jets` is what the ship is asked to do: pitch, yaw left, roll right, right, up, forward, about -1..1. `stepAir` fills it in thin air and `Battle.step` in a fight; each nozzle fires if its push would help. Control surfaces are scaled by `grip`, so nothing moves on the wings where there is no air.
+- The jets are a separate object from the ship's model, so the nose ones are drawn in cockpit view too.
+
 ## Under water (js/seabed.js, js/sim-sea.js, js/seascape.js, js/sealife.js, js/hud-sea.js)
 - `PARAMS[kind].diver` turns it on. `sim.sea` (a `Sea`: animals, sonar, log) exists only while a diver is flown, and only if the world has `world.sea` (a `Seabed`). Every other aircraft still ditches or crashes.
 - `player.wet` is the switch: `Sim._swim` flies it instead of `stepPilot`, the camera stays below the surface (`seaCam`), the HUD hands over to `SeaHud`, and `Engine.render` calls `renderSea`, which draws `seascape.scene` instead of the land, sky and clouds. Bloom, tone mapping and cockpit are shared (`finish`).

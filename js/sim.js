@@ -6,6 +6,7 @@ import { Mission } from './sim-mission.js';
 import { WEAPONS, ORDER, fullStores } from './sim-weapons.js';
 import { initSpace, autopilot, AUTO, AUTO_NAME, SPACE } from './sim-space.js';
 import { Orbital } from './sim-orbital.js';
+import { Battle } from './sim-battle.js';
 import { Ground } from './sim-ground.js';
 import { Sea, stepSwim, stepFloat, TOP, SAFE, BROKE } from './sim-sea.js';
 
@@ -61,7 +62,7 @@ export class Sim {
     this._cb = {}; this._ev = []; for (let i = 0; i < 16; i++) this._ev.push(new V3()); this._evI = 0;
     this._lp = new V3(); this._tick = 0; this._locked = false; this._inc = false; this._waveT = -1; this._manualT = 0; this._tokT = 0; this._opts = null; this._occl = false; this._occlT = 0;
     this.stats = { terrain: 0, shotDown: 0 }; this.ground = new Ground(this); this.kids = false; this._droneT = 0; this._calls = 0;
-    this.coop = null; this.sea = null; this.orbital = null; this.player = this._free[0]; derive(this.player);
+    this.coop = null; this.sea = null; this.orbital = null; this.battle = null; this.player = this._free[0]; derive(this.player);
   }
 
   on(type, cb) { (this._cb[type] || (this._cb[type] = [])).push(cb); return () => { const l = this._cb[type], i = l.indexOf(cb); if (i >= 0) l.splice(i, 1); }; }
@@ -88,6 +89,7 @@ export class Sim {
     if (o.mode === 'scramble') { this.mission = new Mission(this); this.mission.begin(); }
     if (this.coop) this.coop.begin(this);
     this.orbital = this.player.P.laser ? new Orbital(this) : null;       // lasers, and targets once in space
+    this.battle = this.orbital ? new Battle(this) : null;                // and visitors to fight, see sim-battle.js
     this.sea = this.player.P.diver && this.world.sea ? new Sea(this, this.world.sea) : null;
     if (this.sea && o.spawn?.wet) { const q = this.player; q.wet = true; q.pos.y = o.spawn.y; q.throttle = q.spool = 0.6; q.vel.multiplyScalar(0.25); derive(q); }
   }
@@ -240,13 +242,14 @@ export class Sim {
   }
   _update(dt, controls) {
     this.time += dt; this._tick++;
-    const c = controls || {}, q = this.player;
+    const c = controls || {}, q = this.player; if (this.battle && this.battle._back) { this.battle._back = false; c.throttle = q.throttle; c.boost = false; }
     if (this.mission) this.mission.preStep(dt, c); if (this.coop) this.coop.pre(dt);
     if (q.alive && !q.slide) this._edges(c);
     // Substeps divide the frame exactly (<= 1/120 s player, <= 1/60 s everything else): no accumulator jitter.
     const n = Math.ceil(dt * 120 - 1e-6), m = Math.ceil(dt * 60 - 1e-6), h = dt / n, H = dt / m;
     for (let i = 0; i < n && (q.alive || q.slide); i++) this._stepPlayer(h, c);
-    if (q.P.space && q.alive && !q.slide) { this._space(dt, c); if (this.orbital && q.alive) this.orbital.update(dt, c); }
+    if (q.P.space && q.alive && !q.slide) { const B = this.battle; if (!B || !B.active) { this._space(dt, c); if (this.orbital && q.alive) this.orbital.update(dt, c); if (B && q.alive) B.idle(dt, c); } }
+    if (this.battle && this.battle.active) this.battle.update(dt, c);     // goes on for a moment after the player is shot down
     this._assign(dt);
     for (let i = 0; i < m; i++) {
       if (this.coop) this.coop.sub(H);
@@ -270,7 +273,7 @@ export class Sim {
   }
 
   _edges(c) {
-    const q = this.player;
+    const q = this.player; if (this.battle && this.battle.active) { this.battle.edges(c); if (this.battle._back) { c.throttle = q.throttle; c.burn = false; } return; }
     if (c.gear) { c.gear = false; if (q.P.afterburner && !q.onGround) { q.gearMan = !q.gearDown; } }
     if (c.flaps) { c.flaps = false; const f = q.flapMan === null ? q.flaps : q.flapMan; q.flapMan = f > 0.75 ? 0 : f > 0.25 ? 1 : 0.5; }
     if (c.flare) { c.flare = false; if (q.flares > 0) { this._dropFlare(q); this._dropFlare(q); } }
@@ -317,6 +320,7 @@ export class Sim {
   _warpMax() {
     const q = this.player; this._why = ''; const no = (t) => { this._why = t; return 1; };
     if (!q.alive || q.slide || q.onGround) return no('Time speeds up once you are flying');
+    if (this.battle && this.battle.active) return no('No speeding up time in a fight');
     if (this.mode === 'coop') return no('Time stays normal with two players'); if (this.kids || this.mode === 'dogfight' || (this.mission && this.mission.result !== 'success')) return no('No speeding up time in a fight');
     if (q.P.space && q.pos.y > 105000) { const w = q.burning || q.wait > 0 && q.wait < 40; return w || q.burn > 0 || q.throttle > 0.9 && q.fuel > 0 ? 4 : q.wait > 0 && q.wait < 500 ? 10 : 100; }
     if (this.incoming.length) return no('Missile: time back to normal');
@@ -350,7 +354,7 @@ export class Sim {
   }
 
   _stepPlayer(h, c) {
-    const q = this.player, P = q.P;
+    const q = this.player, P = q.P; if (this.battle && this.battle.active) { this.battle.step(h, c); return; }
     let pitch = clamp(c.pitch || 0, -1, 1), roll = clamp(c.roll || 0, -1, 1), yaw = clamp(c.yaw || 0, -1, 1), brake = !!c.brake;
     if (q.P.space && q.auto !== 'off' && !q.onGround) {
       const hold = q.auto === 'pro' || q.auto === 'retro', lim = hold && P.orbiter ? 0.15 : 0.35; if (Math.abs(pitch) > lim || Math.abs(roll) > lim || hold && P.orbiter && Math.abs(yaw) > lim) { this.setAuto('off'); c.throttle = q.throttle; }

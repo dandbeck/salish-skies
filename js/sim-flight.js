@@ -155,6 +155,8 @@ export function stepAir(p, h, nz, roll, rud) {
       S.x += (a[0] * X + a[3] * Y - S.x) * f; S.y += (a[1] * X + a[4] * Y - S.y) * f; S.z += (a[2] * X + a[5] * Y - S.z) * f;
       if (k < 1) { const u = 1 - k; tx = tx * k + (man ? go(s.p) * 1.0 : p.rcs[0]) * u; ty = ty * k + (man ? -go(s.r) * 1.1 : p.rcs[1]) * u; tr = tr * k + (man ? go(s.y) * 1.5 : p.rcs[2]) * u; }
     } else if (k < 1) { const u = 1 - k; tx = tx * k + (man ? s.p * 0.45 : p.rcs[0]) * u; ty = ty * k + (man ? -s.y * 0.35 : p.rcs[1]) * u; tr = tr * k + (man ? s.r * 0.9 : p.rcs[2]) * u; }
+    const J = p.jets, u = 1 - k, n = man ? 0.45 : 0, S = p.shift, ship = P.orbiter; J[0] = ((tx - p.wx) * 1.4 + n * s.p) * u; J[1] = ((ty - p.wy) * 1.4 - n * (ship ? s.r : s.y)) * u; J[2] = ((tr - p.wr) * 1.0 + n * (ship ? s.y : s.r)) * u;      // what the thrusters are asked for, drawn by thrusters.js
+    const e = ship && man ? 0.6 * u : 0; J[3] = e * s.r; J[4] = e * s.p; J[5] = 0; if (!man) for (let i = 0; i < 3; i++) if (Math.abs(J[i]) < 0.02) J[i] = 0;
   }
   p.wx += (tx - p.wx) * kf; p.wy += (ty - p.wy) * kf; p.wr += (tr - p.wr) * kr;
   let ox = p.wx, oy = p.wy, oz = -p.wr;
@@ -226,6 +228,7 @@ export function stepPilot(p, h, pitch, roll, yaw) {
   if (P.space && p.auto !== 'off') { nz = p.cmd.nz; rate = p.cmd.roll; }
   stepAir(p, h, nz, rate, s.y);
   p.surf.ele = clamp(p.surf.ele * 0.4 + s.p * 0.8, -1, 1);
+  if (P.space) { const k = p.grip; p.surf.ele *= k; p.surf.ail *= k; p.surf.rud *= k; }      // no air, nothing for flaps and rudders to push on: they stay still and the thrusters do the work
 }
 
 /** Rolling on the gear. Returns a crash cause or null. */

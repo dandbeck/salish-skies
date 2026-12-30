@@ -702,9 +702,9 @@ function buildJet(q) {
 
 /** Shared fighter animation. Left parts have mirrored axes: same angle = mirrored motion. */
 function fighterAnim(rig, dt, p, st, cfg) {
-  const s = p.surf || st.zero, k = 14; st.ail = damp(st.ail, num(s.ail), k, dt); st.ele = damp(st.ele, num(s.ele), k, dt); st.rud = damp(st.rud, num(s.rud), k, dt); st.brake = damp(st.brake, num(p.brake), 5, dt); st.flaps = damp(st.flaps, num(p.flaps), 4, dt);
+  const s = p.surf || st.zero, k = 14, air = p.P && p.P.space ? clamp(num(p.grip, 1)) : 1; st.ail = damp(st.ail, num(s.ail), k, dt); st.ele = damp(st.ele, num(s.ele), k, dt); st.rud = damp(st.rud, num(s.rud), k, dt); st.brake = damp(st.brake, num(p.brake) * air, 5, dt); st.flaps = damp(st.flaps, num(p.flaps) * air, 4, dt);
   const ab = clamp(num(p.ab)); st.noz = damp(st.noz, ab > 0.05 ? lerp(0.95, 1.06, ab) : lerp(1.0, 0.74, smooth(0.1, 0.85, num(p.throttle))), 4, dt);
-  const fl = st.flaps * 0.6, al = st.ail * 0.4, sl = -clamp(num(p.aoa) * 1.2 + st.flaps * 0.3, 0, 0.5);
+  const fl = st.flaps * 0.6, al = st.ail * 0.4, sl = -clamp(num(p.aoa) * 1.2 + st.flaps * 0.3, 0, 0.5) * air;
   rig.set('ailR', -al + fl * 0.5); rig.set('ailL', al + fl * 0.5); rig.set('flapR', fl - al * 0.3); rig.set('flapL', fl + al * 0.3); rig.set('slatR', sl); rig.set('slatL', sl);
   rig.set('stabR', -st.ele * 0.36 - st.ail * 0.13); rig.set('stabL', -st.ele * 0.36 + st.ail * 0.13); rig.set('rudR', st.rud * 0.45); rig.set('rudL', -st.rud * 0.45); rig.set('brake', -st.brake * 0.95);
   rig.set('nozR', 0, st.noz, st.noz, 1); rig.set('nozL', 0, st.noz, st.noz, 1);

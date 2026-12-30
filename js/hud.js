@@ -4,6 +4,7 @@ import { WEAPONS, ORDER } from './sim-weapons.js';
 import { GOAL } from './duel.js';
 import { HornetHud } from './hud-hornet.js';
 import { SpaceHud, advice } from './hud-space.js';
+import { BattleHud, battleTip } from './hud-battle.js';
 import { SeaHud, seaTip } from './hud-sea.js';
 
 const KT = 1.94384, FT = 3.28084, NM = 1852, D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -80,6 +81,8 @@ export class Hud {
       } else if (by) this._hit = 0.22;
     });
     on('kill', (plane, by) => { if (by) this._killT = 1.1; });
+    on('hurt', (at, deep) => { const a = sim.player.ax, p = sim.player.pos, x = at.x - p.x, y = at.y - p.y, z = at.z - p.z; this._ouch = Math.max(this._ouch, deep ? 1 : 0.35); this._ouchA = Math.atan2(x * a[0] + y * a[1] + z * a[2], x * a[6] + y * a[7] + z * a[8]); });
+    on('hullHit', () => { this._hit = 0.16; }); on('shieldHit', () => { this._hit = 0.08; }); on('foeDown', (o) => { if (!o.mine) this._killT = 1.1; });
     on('message', (t) => this.message(t && t.text ? t.text : t));
     on('radio', (r) => { if (r) this.radio(r.from, r.text); });
   }
@@ -159,6 +162,11 @@ export class Hud {
     const alive = p.alive !== false, soft = ga || !!p.P && !p.P.ammo, sp = alive && p.P && p.P.space ? (this._space ||= new SpaceHud(this)) : null, deep = sp && (p.far || p.pos.y > 60000);
     this._tip = sp ? advice(sim, p, { auto: touch ? 'AUTO' : input && input.weaponKeys ? input.weaponKeys[1] : 'Z', fire: input && input.fireKey || 'Space' }) : alive && p.P && p.P.diver ? seaTip(sim, p, touch) : '';
     if (p.wet) { (this._sea ||= new SeaHud(this)).draw(sim, p, dt, touch); if (!touch || !L.port) this._heading(p, sim, '#d6fbff', false, false); this._comms(sim, dt); const m = input && input.mouseStick; if (m && m.active) this._stick(m); return; }
+
+    if (sim.battle && sim.battle.active) {               // a battle in space has its own instruments
+      const K = input && input.battleKeys || {}, F = (this._fight ||= new BattleHud(this)); K.fire = input && input.fireKey; if (this._ouch > 0) this._damageFlash(dt); this._tip = battleTip(sim.battle, K, touch); F.draw(sim, p, dt, touch, K); this._comms(sim, dt); this._hitMarks(dt, F.x ?? L.cx, F.y ?? L.cy);
+      const m = input && input.mouseStick; if (m && m.active && alive) this._stick(m); return;
+    }
 
     // Nose direction in world space from the quaternion
     const q = p.quat, fx = -2 * (q.x * q.z + q.w * q.y), fy = -2 * (q.y * q.z - q.w * q.x), fz = -(1 - 2 * (q.x * q.x + q.y * q.y));

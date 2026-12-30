@@ -44,7 +44,7 @@ const dome = () => { const g = new THREE.SphereGeometry(4.7, 32, 14, 0, 2 * PI, 
 const pilot = () => merge([[new THREE.SphereGeometry(1.35, 18, 14), '#58d13a', 0, 3.7, 0], [cyl(0.7, 1.6, 12, 1.0), '#3f9e2a', 0, 2.3, 0], ...[-1, 1].flatMap((s) => [[new THREE.SphereGeometry(0.42, 12, 10), '#0a0d0a', s * 0.55, 3.9, 1.05], [cyl(0.06, 1.1, 6), '#3f9e2a', s * 0.6, 5.1, 0, 0, 0, -s * 0.3], [new THREE.SphereGeometry(0.2, 8, 6), '#ffe45e', s * 0.77, 5.6, 0]])]);
 
 /** Lit by the sun, plus a little light of its own so that nothing vanishes on the night side, and a molten patch where a bolt landed. */
-function paint(rough, metal) {
+export function paint(rough, metal) {
   const m = new THREE.MeshStandardMaterial({ color: '#b4b4b4', vertexColors: true, roughness: rough, metalness: metal }), hot = { value: 0 }, at = { value: new THREE.Vector4(0, 0, 0, 1) };
   m.onBeforeCompile = (s) => { s.uniforms.uHot = hot; s.uniforms.uAt = at; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOff;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOff = mat3( modelMatrix ) * position;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uHot; uniform vec4 uAt; varying vec3 vOff;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * .10 + ( vec3( 14., 2.2, .5 ) * exp( -dot( vOff - uAt.xyz, vOff - uAt.xyz ) / ( uAt.w * uAt.w ) ) * uHot + vec3( 16., 9., 4. ) * exp( -dot( vOff - uAt.xyz, vOff - uAt.xyz ) / ( uAt.w * uAt.w * .16 ) ) * uHot * uHot );'); }; m.customProgramCacheKey = () => 'orbital'; m.hot = hot; m.at = at; return m;

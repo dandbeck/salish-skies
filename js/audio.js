@@ -67,7 +67,7 @@ export class GameAudio {
     on('breakup', (p) => { this.explosion(p.pos, 1.5, 'water'); this.splash(p.pos, 2, 'in'); for (let i = 0; i < 6; i++) this._burst({ f0: 1900 + Math.random() * 2400, f1: 500, q: 5, gain: 0.5, atk: 0.002, dur: 0.16 + Math.random() * 0.3, at: i * 0.09 + Math.random() * 0.06, pan: Math.random() - 0.5 }); }); on('liftoff', () => this._burst({ f0: 1200, f1: 2600, q: 0.5, gain: 0.3, atk: 0.05, dur: 0.6 }));
     on('skim', (p, V) => { this._thump(105, 38, 0.8, 0.35); this._skimT = 0; }); on('ping', () => this.ping()); on('spotted', () => { [660, 880, 1175].forEach((f, i) => this.blip(f, 0.28, 0.09, i * 0.09)); });
     on('weapon', () => this.blip(520, 0.04, 0.06)); on('thud', (o) => this.thud(o.pos)); on('launch', (o) => this.whee(o.pos)); on('truck', () => this.truckAway());
-    on('laser', (b, side) => { if (side > 0) this.pew(); }); on('zap', (o) => { const w = this._where(o.pos); if (this._ok('zap', 0.05)) this._play('strike', 0.26, w.pan, 0.94 + Math.random() * 0.12); }); on('spaceKill', (o) => this.spaceBoom(o));
+    on('laser', (b, side) => { if (side > 0) this.pew(); }); on('zap', (o) => { const w = this._where(o.pos); if (this._ok('zap', 0.05)) this._play('strike', 0.26, w.pan, 0.94 + Math.random() * 0.12); }); on('spaceKill', (o) => this.spaceBoom(o)); this._battle(on, sim);
     on('message', (m) => { const x = m && m.text ? m.text : m; if (CLIPS[x]) this.warn(x, KID.test(x) ? 0.8 : 2.5, /inbound|Wave/.test(x)); });
     on('incoming', (b) => { if (b && sim.player && sim.player.kind !== 'cessna') this.warn('missile', 6); });
   }
@@ -194,7 +194,7 @@ export class GameAudio {
       const e = camera.matrixWorld.elements; cam.rx = e[0]; cam.ry = e[1]; cam.rz = e[2]; cam.x = e[12]; cam.y = e[13]; cam.z = e[14]; cam.ok = true;
     }
     // Parameters move slowly; 30 Hz scheduling is plenty and spares phones.
-    if (sim && sim.orbital) { if (!this._smp) this._bank(); const q = sim.player, s = q.stick, k = q.alive && q.grip < 0.5 && q.auto === 'off' ? Math.max(Math.abs(s.p), Math.abs(s.r), Math.abs(s.y)) : 0; if (k > 0.12 && this._ok('rcs', 0.06)) this._burst({ f0: 3400 + Math.random() * 900, f1: 1500, q: 0.6, gain: 0.05 * k, atk: 0.01, dur: 0.12, pan: -s.r * 0.5 }); }
+    if (sim && sim.orbital) { if (!this._smp) this._bank(); const q = sim.player, s = q.stick, k = q.alive && q.grip < 0.5 && q.jets ? Math.min(1, Math.max(Math.abs(q.jets[0]), Math.abs(q.jets[1]), Math.abs(q.jets[2]), Math.abs(q.jets[3]), Math.abs(q.jets[4]))) : 0; if (k > 0.12 && this._ok('rcs', 0.06)) this._burst({ f0: 3400 + Math.random() * 900, f1: 1500, q: 0.6, gain: 0.05 * k, atk: 0.01, dur: 0.12, pan: -s.r * 0.5 }); }
     this._acc += dt || 0;
     if (this._acc < 0.03) return;
     this._acc = 0;
@@ -267,11 +267,11 @@ export class GameAudio {
     } else { this._set(this.fly.g.gain, 0); this._set(this.flyH.g.gain, 0); }
 
     // Cues
-    const lock = live && !cess && sim.target ? clamp(fin(sim.lock), 0, 1) : 0;
+    const Bt = sim && sim.battle && sim.battle.active ? sim.battle : null, lock = Bt ? (live && Bt.target ? Bt.lock * (Bt.lock >= 1 && Bt.me.ammo[Bt.me.msl] === 0 ? 0 : 1) : 0) : live && !cess && sim.target ? clamp(fin(sim.lock), 0, 1) : 0;
     this._set(this.growl.gain, lock > 0.02 && lock < 1 ? 0.05 + 0.07 * lock : 0, 0.03);
     this._set(this.gr1.o.frequency, 300 + 260 * lock); this._set(this.gr2.o.frequency, 22 + 30 * lock); this._set(this.growlF.frequency, 600 + 600 * lock);
     this._set(this.tone.gain, lock >= 1 ? 0.075 : 0, 0.012);
-    let md = 1e9; const inc = live && sim.incoming;
+    let md = 1e9; const inc = live && (Bt ? Bt.incoming : sim.incoming);
     if (inc) for (let i = 0; i < inc.length; i++) { const m = inc[i]; if (m && m.pos && m.alive !== false) md = Math.min(md, Math.hypot(m.pos.x - p.pos.x, m.pos.y - p.pos.y, m.pos.z - p.pos.z)); }
     this._set(this.wTone.gain, md < 1e8 ? 0.10 : 0, 0.015); this._set(this.wLfo.o.frequency, clamp(14 - md / 300, 4.5, 14), 0.05);
     const st = live && !gnd ? fin(p.stall) : 0;
@@ -424,9 +424,21 @@ export class GameAudio {
     const l = this._bank()[name], c = this.ctx, s = c.createBufferSource(), g = c.createGain(), pn = this._pan(); let i; do i = Math.floor(Math.random() * l.length); while (l.length > 1 && i === this._lastS); this._lastS = i;
     s.buffer = l[i]; s.playbackRate.value = rate; g.gain.value = gain; if (pn.pan) pn.pan.value = clamp(pan, -1, 1); s.connect(g).connect(pn).connect(this.bus); s.start(); this._shots++; s.onended = () => { this._shots--; pn.disconnect(); };
   }
+  /** Sounds of a battle in space (sim-battle.js). */
+  _battle(on, sim) {
+    const at = (p, near) => { const w = this._where(p); return { a: 1 / (1 + (w.d / near) ** 1.4), pan: w.pan }; };
+    on('bolt', (b, gun, side) => { if (side > 0 && this._ok('pew', 0.05)) { const [g, r] = { rivet: [0.5, 1.12], riptide: [0.46, 1.42], splitter: [0.72, 0.78] }[gun]; this._play('blaster', g, 0, r * (0.98 + Math.random() * 0.04)); } });
+    on('foeBolt', (b) => { const w = at(b.pos, 260); if (w.a > 0.06 && this._ok('fpew', 0.06)) this._play('blaster', 0.34 * w.a, w.pan, 0.62 + Math.random() * 0.05); });
+    on('shieldHit', (o, p) => { const w = at(p, 500); if (this._ok('sh', 0.06)) this._burst({ f0: 2600, f1: 900, q: 4, gain: 0.22 * w.a, dur: 0.16, pan: w.pan }); }); on('hullHit', (o, p) => { const w = at(p, 500); if (this._ok('zap', 0.05)) this._play('strike', 0.3 * w.a, w.pan, 0.94 + Math.random() * 0.12); });
+    on('hurt', (p, deep) => { if (!this._ok('hurt', 0.05)) return; const w = this._where(p); if (deep) { this._thump(150, 48, 0.8, 0.18, 0, 'triangle'); this._burst({ f0: 2600, f1: 700, q: 2, gain: 0.5, dur: 0.16, pan: w.pan }); } else { this._thump(320, 140, 0.32, 0.16); this._burst({ f0: 1500, f1: 3200, q: 5, gain: 0.26, dur: 0.2, pan: w.pan }); } });
+    on('rocket', (m) => { const w = m.foe ? at(m.pos, 500) : { a: 1, pan: 0 }; if (!this._ok('rkt', 0.05)) return; if (!m.foe) this._thump(120, 45, 0.45, 0.18); this._burst({ f0: m.foe ? 700 : 2400, f1: m.foe ? 1900 : 420, q: m.foe ? 3 : 0.6, gain: 0.5 * w.a, atk: 0.03, dur: 1.1, pan: w.pan }); });
+    on('rocketEnd', (m, hit) => { if (hit) this.spaceBoom({ pos: m.pos, r: 8 * m.M.size, quiet: true }); }); on('foeDown', (o) => this.spaceBoom({ pos: o.pos, r: o.K.big ? 40 : o.r, quiet: o.mine })); on('decoy', (d) => this.flare(null));
+    on('arrive', (o) => { const w = at(o.pos, 1800); if (this._ok('arr', 0.1)) { this._thump(60, 210, 0.5 * w.a, 0.5); this._burst({ f0: 300, f1: 4200, q: 1.2, gain: 0.4 * w.a, atk: 0.2, dur: 0.5, pan: w.pan }); } });
+    on('contact', () => { [392, 370, 392, 587].forEach((f, i) => this.blip(f, 0.22, 0.1, i * 0.2)); }); on('battle', (b) => { if (b) [196, 294, 440].forEach((f, i) => this._thump(f, f, 0.22, 0.4, i * 0.11, 'sawtooth')); }); on('battleWon', () => { [392, 494, 587, 784].forEach((f, i) => this.blip(f, 0.4, 0.11, i * 0.13)); });
+  }
   pew() { if (!this.ctx || !this._ok('pew', 0.05)) return; this._side = -(this._side || 1); this._play('blaster', 0.72, 0.12 * this._side, 0.985 + Math.random() * 0.03); }
   spaceBoom(o) {
-    if (!this.ctx || !this._ok('sboom', 0.05)) return; const w = this._where(o.pos), s = o.r / 14; this._play('blast', clamp(0.8 + 0.2 * s, 0.7, 1.15), w.pan * 0.7, clamp(1.18 - 0.2 * s, 0.75, 1.15)); this.blip(880, 0.07, 0.06, 0.05); this.blip(1320, 0.12, 0.06, 0.13);
+    if (!this.ctx || !this._ok('sboom', 0.05)) return; const w = this._where(o.pos), s = o.r / 14; this._play('blast', clamp(0.8 + 0.2 * s, 0.7, 1.15), w.pan * 0.7, clamp(1.18 - 0.2 * s, 0.75, 1.15)); if (o.quiet) return; this.blip(880, 0.07, 0.06, 0.05); this.blip(1320, 0.12, 0.06, 0.13);
   }
 
   impact(pos, where) {

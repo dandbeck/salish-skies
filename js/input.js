@@ -17,6 +17,8 @@ const EDGEMAP = {
   KeyT: 'cycleTarget', Tab: 'cycleTarget', KeyG: 'gear', KeyV: 'flaps', KeyZ: 'weapon', Period: 'faster', Comma: 'slower',
   Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5,
 };
+// In a space battle some keys change hands: no gear or flaps to work out there, but a boost, sideways thrusters and power to share out.
+const BATTLE_ACT = { Tab: 'burn', KeyB: 'slide', KeyR: null }, BATTLE_EDGE = { Backspace: 'stop', KeyR: 'match', KeyJ: 'leave' };
 const UIMAP = { KeyC: 'camera', KeyH: 'hud', KeyN: 'mute', KeyP: 'pause', Escape: 'pause', KeyL: 'map' };
 const WEAPONS = { missile: 1, flare: 1, cycleTarget: 1, weapon: 1 };
 
@@ -24,6 +26,7 @@ const svg = (d, extra = '') => `<svg viewBox="0 0 24 24" aria-hidden="true"><pat
 const TRUCK = svg('M2 11l2-4h7l2.500 4H21l1 2v2H2zM11 7v4', '<circle cx="7" cy="17" r="3.4"/><circle cx="17" cy="17" r="3.4"/>');
 const SONAR = svg('M7 12a5 5 0 0 1 5-5M3.500 12A8.500 8.500 0 0 1 12 3.500M17 12a5 5 0 0 1-5 5M20.500 12a8.500 8.500 0 0 1-8.500 8.500', '<circle cx="12" cy="12" r="1.8" fill="currentColor"/>');
 const SMOKE = svg('M3 17c2-3 4 1 6-1s-1-5 2-6 3 2 5 0 0-5 4-5M8 20c3-2 5 0 7-2s1-4 5-5');
+const BOOST = svg('M12 2c4 4 5 8 5 12l-2.500 3h-5L7 14c0-4 1-8 5-12zM10 20l2 2 2-2');
 const ICON = {
   weapon: svg('M4 9h13l-3-3M20 15H7l3 3'),
   fire: svg('M12 2v6M12 16v6M2 12h6M16 12h6', '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>'),
@@ -71,6 +74,7 @@ const CSS = `
 .fi.kids .fi-time{display:none}
 .fi.ga.smk .fi-fire{display:flex;--x:140px;--y:66px;width:64px;height:64px;background:rgba(12,22,30,.30);border-color:rgba(236,250,242,.38)}
 .fi.rv .fi-w:not(.fi-weapon):not(.fi-fire){display:none}.fi.rv .fi-weapon{--x:68px;--y:98px;width:78px;height:58px}.fi.rv .fi-brake{--x:162px;--y:0px}
+.fi.bt .fi-w,.fi.bt .fi-brake{display:flex}.fi.bt .fi-flaps,.fi.bt .fi-thr u,.fi.bt .fi-thr em{display:none}.fi.bt .fi-weapon span{font-size:12px}
 .fi-thr{position:absolute;right:calc(var(--r) - 6px);bottom:var(--b);width:58px;height:min(52vh,236px)}
 .fi-thr i{position:absolute;left:18px;right:18px;top:0;bottom:0;border-radius:11px;background:rgba(12,22,30,.32);border:1px solid rgba(236,250,242,.38);overflow:hidden;pointer-events:none}
 .fi-thr i b{position:absolute;left:0;right:0;bottom:0;height:100%;transform-origin:50% 100%;background:linear-gradient(0deg,rgba(200,255,218,.30),rgba(200,255,218,.55))}
@@ -117,6 +121,7 @@ export class Input {
     this.controls = {
       pitch: 0, roll: 0, yaw: 0, throttle: 0, boost: false, fire: false, brake: false,
       missile: false, flare: false, cycleTarget: false, gear: false, flaps: false, time: 0, weapon: 0,   // weapon: 1..5 or 'next'
+      burn: false, sx: 0, sy: 0, stop: false, match: false, leave: false, power: 0, answer: 0,   // space battle: boost, sideways and up thrusters (-1..1), edges, and yes (1) or no (-1) to a contact
     };
     /** Smoothed head look, radians: yaw + = right, pitch + = up. Follows drags, springs to 0 on release. */
     this.look = { yaw: 0, pitch: 0, active: false };
@@ -127,14 +132,14 @@ export class Input {
     this.visible = opts.visible !== false;
     this._cbs = {};
     this._keys = Object.create(null);         // code -> action
-    this._act = { up: 0, down: 0, left: 0, right: 0, yawL: 0, yawR: 0, thrUp: 0, thrDn: 0, fire: 0, brake: 0 };
+    this._act = { up: 0, down: 0, left: 0, right: 0, yawL: 0, yawR: 0, thrUp: 0, thrDn: 0, fire: 0, brake: 0, burn: 0, slide: 0 }; this.battle = false; this.ask = false;
     this._kb = { p: 0, r: 0, y: 0 };
     this._ptr = new Map();                    // pointerId -> {type,...}
     this._stick = { on: false, bx: 0, by: 0, x: 0, y: 0, sx: 0, sy: 0 };
     this._tFire = 0; this._tBrake = 0;
     this._mFire = false; this._mx = 0; this._my = 0; this._mMoved = false; this._drag = null;
     this._padPrev = []; this._padSeen = false; this._padTimer = 0; this._padLook = false;
-    this._pad = { p: 0, r: 0, y: 0, thr: 0, fire: false, brake: false };
+    this._pad = { p: 0, r: 0, y: 0, thr: 0, fire: false, brake: false, sx: 0, sy: 0 };
     this._detent = 0; this._player = null; this._shown = {};
     let coarse = false;
     try { coarse = matchMedia('(pointer: coarse)').matches; } catch (e) { /* ignore */ }
@@ -152,7 +157,15 @@ export class Input {
   setKids(b) { this.kids = !!b; this.layer.classList.toggle('kids', this.kids); this._fireIcon(); }
   _fireIcon() { this._btn.fire.querySelector('svg').outerHTML = this.kids ? TRUCK : this.sonar ? SONAR : this.smoke ? SMOKE : ICON.fire; }
 
+  /** In and out of a space battle. Other buttons on a phone, other meanings for a few keys. */
+  setBattle(b) {
+    b = !!b; if (b === this.battle) return; const t = this.controls.throttle; this.releaseAll(); this.controls.throttle = t; this.battle = b;
+    this.layer.classList.toggle('rv', this.auto && !b); this.layer.classList.toggle('bt', b); this._btn.brake.querySelector('svg').outerHTML = b ? BOOST : ICON.brake; this._btn.fire.lastChild.textContent = b ? '' : this.laser ? 'LASER' : '';
+    this._btn.weapon.lastChild.textContent = this.auto ? 'AUTO' : ''; this._btn.time.lastChild.textContent = b ? 'PWR' : '×1'; for (const e of ['missile', 'flare', 'fire', 'weapon', 'time']) this._btn[e].classList.remove('off', 'lk'); this._shown = {}; if (this._rect) this._measure();
+    for (const [e, on, off] of [['brake', 'Boost', 'Brake'], ['gear', 'Next gun', 'Landing gear'], ['time', 'Reactor power', 'Speed up time'], ['flare', 'Decoys', 'Flares']]) this._btn[e].setAttribute('aria-label', b ? on : off);
+  }
   setAircraft(kind) {
+    this.setBattle(false);
     this.kind = kind || 'jet';
     this.armed = !['cessna', 'tutor', 'raven', 'puffin'].includes(this.kind);
     this.burner = !['cessna', 'tutor', 'puffin'].includes(this.kind); this.auto = this.laser = this.kind === 'raven'; this.sonar = this.kind === 'puffin'; this.smoke = this.kind === 'tutor' || this.sonar;
@@ -185,7 +198,7 @@ export class Input {
     this._mMoved = false; this.mouseStick.x = this.mouseStick.y = 0;
     const c = this.controls;
     c.pitch = c.roll = c.yaw = 0;
-    c.fire = c.brake = c.missile = c.flare = c.cycleTarget = c.gear = c.flaps = false; c.weapon = c.time = 0;
+    c.fire = c.brake = c.missile = c.flare = c.cycleTarget = c.gear = c.flaps = false; c.weapon = c.time = 0; c.burn = c.stop = c.match = c.leave = false; c.sx = c.sy = c.power = c.answer = 0;
     this._placeStick();
   }
 
@@ -262,7 +275,8 @@ export class Input {
         if (e.code === 'Escape' && !e.repeat) this._emit('pause');
         return;
       }
-      const act = KEYMAP[e.code], edge = EDGEMAP[e.code], ui = UIMAP[e.code];
+      if (this.ask && this.visible && (e.code === 'KeyY' || e.code === 'KeyN')) { e.preventDefault(); if (!e.repeat) this.controls.answer = e.code === 'KeyY' ? 1 : -1; return; }
+      const B = this.battle, act = B && e.code in BATTLE_ACT ? BATTLE_ACT[e.code] : KEYMAP[e.code], edge = act ? 0 : B && BATTLE_EDGE[e.code] || EDGEMAP[e.code], ui = UIMAP[e.code];
       if (!act && !edge && !ui) return;
       if ((e.ctrlKey || e.altKey) && !act) return;          // leave browser shortcuts alone
       if (this.visible) e.preventDefault();
@@ -349,6 +363,7 @@ export class Input {
   }
 
   _edge(name) {
+    if (this.battle) { if (typeof name === 'number') { if (name < 5) this.controls.weapon = name; return; } if (name === 'time') { this.controls.power = 1; return; } if (name === 'weapon') { this.controls.weapon = 'next'; return; } this.controls[name] = true; return; }
     if (typeof name === 'number') { if (this.armed) this.controls.weapon = name; return; }
     if (name === 'faster' || name === 'slower' || name === 'time') { this.controls.time = name === 'slower' ? -1 : 1; return; }
     if (WEAPONS[name] && !this.armed && !(this.auto && name === 'weapon')) return;
@@ -433,6 +448,8 @@ export class Input {
   }
 
   // ---- gamepad ---------------------------------------------------------------------------------
+  /** Names of the battle controls for whichever device is in use. */
+  get battleKeys() { const T = this.isTouch, P = !T && this._padSeen && this._padStd; return T ? { yes: '', no: '', boost: 'the BOOST button', missile: 'the missile button', decoy: 'the flare button', slide: '' } : P ? { yes: this._padPS ? '✕' : 'A', no: this._padPS ? '○' : 'B', boost: 'LT', missile: this._padPS ? '✕' : 'A', next: 'D-pad ↑', gun: 'D-pad ↓', decoy: this._padPS ? '○' : 'B', slide: 'right stick', power: 'left stick press' } : { yes: 'Y', no: 'N', boost: 'Tab', missile: 'M', next: 'Z', gun: 'G', decoy: 'X', slide: 'B + steering', power: '1 2 3' }; }
   get fireKey() { return this.isTouch ? 'the LASER button' : !this._padSeen ? 'Space' : this._padStd ? 'RT' : 'Button 1'; }
   /** Labels of the controls that fire and switch weapons, for whichever device is in use. */
   get weaponKeys() { return !this._padSeen ? ['M', 'Z'] : this._padStd ? [this._padPS ? '✕' : 'A', 'D-pad ↑'] : ['Button 2', 'Button 6']; }
@@ -442,7 +459,7 @@ export class Input {
     this._padTimer = 1;
     let pad = null;
     try { const l = navigator.getGamepads ? navigator.getGamepads() : []; for (let i = 0; i < l.length; i++) if (l[i] && l[i].connected) { pad = l[i]; break; } } catch (e) { /* blocked */ }
-    g.p = g.r = g.y = g.thr = 0; g.fire = g.brake = false;
+    g.p = g.r = g.y = g.thr = g.sx = g.sy = 0; g.fire = g.brake = false;
     if (!pad) { this._padSeen = false; return; }
     this._padSeen = true; this._padStd = pad.mapping === 'standard'; this._padPS = /054c|playstation|dualsense|dualshock/i.test(pad.id || '');
     const b = pad.buttons, ax = pad.axes, prev = this._padPrev;
@@ -451,7 +468,8 @@ export class Input {
     g.r = curve(ax[0] || 0, 0.1); g.p = curve(ax[1] || 0, 0.1);
     if (pad.mapping === 'standard') {               // RT guns, LT brake, RB/LB throttle, right stick look, d-pad rudder
       const lx = curve(ax[2] || 0, 0.14, 0.3), ly = curve(ax[3] || 0, 0.14, 0.3);
-      if (lx || ly) {
+      if (this.battle) { g.sx = lx; g.sy = -ly; if (this._padLook) { this._padLook = false; this._endLook(); } }        // twin sticks: the left one aims, the right one slides
+      else if (lx || ly) {
         this._padLook = true; this.look.active = true;
         this._lookT.yaw = lx * LOOK_YAW; this._lookT.pitch = -ly * (ly < 0 ? LOOK_UP : -LOOK_DN);
         this._emit('look', lx * 420 * dt, ly * 420 * dt);
@@ -459,8 +477,9 @@ export class Input {
       g.fire = held(7); g.brake = held(6);
       g.thr = val(5) - val(4);
       g.y = (held(15) ? 1 : 0) - (held(14) ? 1 : 0);
-      if (hit(0)) this._edge('missile'); if (hit(1)) this._edge('flare'); if (hit(2)) this._edge('cycleTarget');
-      if (hit(12)) this._edge(this.armed || this.auto ? 'weapon' : 'flaps'); if (hit(13)) this._edge('gear'); if (hit(11)) this._edge('faster');
+      if (this.ask) { if (hit(0)) this.controls.answer = 1; if (hit(1)) this.controls.answer = -1; }
+      if (hit(0)) this._edge('missile'); if (hit(1)) this._edge('flare'); if (hit(2)) this._edge('cycleTarget'); if (hit(10) && this.battle) this._edge('time');
+      if (hit(12)) this._edge(this.armed || this.auto ? 'weapon' : 'flaps'); if (hit(13)) this._edge('gear'); if (hit(11)) this._edge(this.battle ? 'match' : 'faster');
       if (hit(3)) this._emit('camera'); if (hit(8)) this._emit('hud'); if (hit(9)) this._emit('pause');
     } else {
       g.fire = held(0);
@@ -479,6 +498,7 @@ export class Input {
       if (Number.isFinite(pl.throttle)) this.setThrottle(pl.throttle);
       if (pl.kind && pl.kind !== this.kind) this.setAircraft(pl.kind);
     }
+    { const B = sim && sim.battle; this.setBattle(!!B && B.active); this.ask = !!B && B.state === 'hail'; }
     this._pollPad(dt);
     if (!this.visible) return;
 
@@ -513,6 +533,10 @@ export class Input {
     const g = this._pad, sens = this.settings.sensitivity || 1;
     c.pitch = clamp((k.p + curve(s.sy) * sens + mp * sens + g.p) * inv, -1, 1);
     c.roll = clamp(k.r + curve(s.sx) * sens + mr * sens + g.r, -1, 1);
+    c.sx = c.sy = 0;
+    if (this.battle) {                                                       // sideways thrusters: hold B and steer, or the right stick
+      c.sx = g.sx; c.sy = g.sy; if (a.slide) { c.sx = clamp(c.sx + k.r + g.r, -1, 1); c.sy = clamp(c.sy - k.p - g.p, -1, 1); c.pitch = clamp(mp * sens * inv, -1, 1); c.roll = clamp(mr * sens, -1, 1); }
+    }
     let yaw = k.y + g.y;
     if (pl && pl.onGround && Math.abs(yaw) < 0.05) yaw = c.roll;            // the stick steers the nosewheel while taxiing
     c.yaw = clamp(yaw, -1, 1);
@@ -520,13 +544,13 @@ export class Input {
     const dThr = clamp((a.thrUp ? 1 : 0) - (a.thrDn ? 1 : 0) + g.thr, -1, 1);
     if (dThr) {
       const t0 = c.throttle; let t = t0 + dThr * dt * 0.55;
-      if (this.burner && t0 < AB_DETENT && t >= AB_DETENT) { t = AB_DETENT; this._detent = 0.22; }
-      else if (this._detent > 0 && t0 === AB_DETENT && dThr > 0) { this._detent -= dt; t = AB_DETENT; }
+      if (this.burner && !this.battle && t0 < AB_DETENT && t >= AB_DETENT) { t = AB_DETENT; this._detent = 0.22; }
+      else if (this._detent > 0 && !this.battle && t0 === AB_DETENT && dThr > 0) { this._detent -= dt; t = AB_DETENT; }
       this.setThrottle(t);
     } else this._detent = 0;
-    c.boost = this.burner && c.throttle > 0.995;                             // partial burner comes from throttle > 0.9
+    c.boost = this.burner && !this.battle && c.throttle > 0.995;                             // partial burner comes from throttle > 0.9
     c.fire = (this.armed || this.smoke || this.laser) && !!(a.fire || this._tFire || this._mFire || g.fire);
-    c.brake = !!(a.brake || this._tBrake || g.brake);
+    c.brake = !this.battle && !!(a.brake || this._tBrake || g.brake); c.burn = this.battle && !!(a.burn || this._tBrake || g.brake);
 
     if (this.isTouch) this._paint(sim, pl);
   }
@@ -538,9 +562,13 @@ export class Input {
       this._thrFill.style.transform = `scaleY(${c.throttle.toFixed(3)})`;
       this._thrKnob.style.transform = `translateY(${((1 - c.throttle) * this._thrH).toFixed(1)}px)`;
       this._thrKnob.textContent = t;
-      this._thr.classList.toggle('ab', this.burner && c.throttle > AB_DETENT + 0.001);
+      this._thr.classList.toggle('ab', this.burner && !this.battle && c.throttle > AB_DETENT + 0.001);
     }
     if (!pl) return;
+    if (this.battle) {
+      const B = sim.battle, m = B && B.me; if (!m) return; const lk = B.lock >= 1; if (d.lk !== lk) { d.lk = lk; this._btn.missile.classList.toggle('lk', lk); } this._count('missile', m.ammo[m.msl]); this._count('flare', m.decoys);
+      const w = B.loadout.missiles[m.msl]; if (d.wpn !== w) { d.wpn = w; this._btn.weapon.lastChild.textContent = { heron: 'HRN', sandpiper: 'SND', orca: 'ORC' }[w]; } return;
+    }
     const lk = sim.lock >= 1, wx = sim.warp || 1; if (d.warp !== wx) { d.warp = wx; this._btn.time.lastChild.textContent = '×' + wx; this._btn.time.classList.toggle('lk', wx > 1); }
     if (d.lk !== lk) { d.lk = lk; this._btn.missile.classList.toggle('lk', lk); }
     this._count('missile', pl.missiles); if (this.armed && pl.wpn && d.wpn !== pl.wpn) { d.wpn = pl.wpn; this._btn.weapon.lastChild.textContent = { ir: '9M', radar: '120', agm: '65', rkt: 'RKT', truck: 'TRK' }[pl.wpn]; } this._count('flare', pl.flares); if (this.armed) this._count('fire', pl.ammo); else if (this.smoke && !this.sonar && d.smk !== pl.smoke) { d.smk = pl.smoke; this._btn.fire.classList.toggle('lk', !!pl.smoke); this._btn.fire.classList.remove('off'); }

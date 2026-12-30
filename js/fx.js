@@ -87,16 +87,18 @@ void main(){ if ( sceneZ() < vZ ) discard; float y = abs( vQ.y ), u = vQ.x * .5 
 
 // Laser bolts: a tapered capsule worked out in screen space, so that the ends stay round from any angle. A white-hot thread, a red
 // body, and a wide faint glow that the bloom picks up. a0 = head, brightness; a1 = head minus tail, variation.
-const B_VS = `precision highp float; attribute vec4 a0, a1; uniform vec2 uPx; varying vec2 vP; flat varying vec4 vR; flat varying vec3 vK;
-void main(){ vec3 h = ( modelViewMatrix * vec4( a0.xyz, 1. ) ).xyz, t = h - mat3( modelViewMatrix ) * a1.xyz; float nz = -.6;
+const B_VS = `precision highp float; attribute vec4 a0, a1; uniform vec2 uPx; varying vec2 vP; flat varying vec4 vR; flat varying vec3 vK; flat varying float vH;
+void main(){ vH = a1.w; vec3 h = ( modelViewMatrix * vec4( a0.xyz, 1. ) ).xyz, t = h - mat3( modelViewMatrix ) * a1.xyz; float nz = -.6;
   if ( h.z > nz && t.z > nz ) { gl_Position = vec4( 2., 2., 2., 1. ); return; } if ( h.z > nz ) h = mix( t, h, ( nz - t.z ) / ( h.z - t.z ) ); if ( t.z > nz ) t = mix( h, t, ( nz - h.z ) / ( t.z - h.z ) );
   vec4 A = projectionMatrix * vec4( h, 1. ), B = projectionMatrix * vec4( t, 1. ); vec2 asp = vec2( uPx.y, 1. ), a = A.xy / A.w * asp, b = B.xy / B.w * asp, d = a - b; float l = length( d ); d = l > 1e-5 ? d / l : vec2( 1., 0. );
-  float P1 = projectionMatrix[1][1], px = uPx.x * P1; vec2 r = clamp( vec2( .175 ) / vec2( -t.z, -h.z ) * P1, vec2( px * 1.1 ), vec2( .035 ) ); float G = 12. * max( r.x, r.y );
-  vec2 q = ( position.x < 0. ? b - d * G : a + d * G ) + vec2( -d.y, d.x ) * position.y * G; vP = vec2( dot( q - b, d ), position.y * G ); vR = vec4( r, -1. / t.z, -1. / h.z ); vK = vec3( l, G, a0.w ); gl_Position = vec4( q / asp, 0., 1. ); }`;
-const B_FS = `precision highp float; varying vec2 vP; flat varying vec4 vR; flat varying vec3 vK; ${DEPTH} uniform float uBolt;
+  float P1 = projectionMatrix[1][1], px = uPx.x * P1; vec2 r = clamp( vec2( .175 * max( 1., floor( a0.w ) * .5 ) ) / vec2( -t.z, -h.z ) * P1, vec2( px * 1.1 ), vec2( .035 ) ); float G = 12. * max( r.x, r.y );
+  vec2 q = ( position.x < 0. ? b - d * G : a + d * G ) + vec2( -d.y, d.x ) * position.y * G; vP = vec2( dot( q - b, d ), position.y * G ); vR = vec4( r, -1. / t.z, -1. / h.z ); vK = vec3( l, G, fract( a0.w ) ); gl_Position = vec4( q / asp, 0., 1. ); }`;
+const B_FS = `precision highp float; varying vec2 vP; flat varying vec4 vR; flat varying vec3 vK; flat varying float vH; ${DEPTH} uniform float uBolt;
 void main(){ float l = max( vK.x, 1e-5 ), t = clamp( vP.x / l, 0., 1. ); if ( sceneZ() < 1. / mix( vR.z, vR.w, t ) ) discard;
   float o = length( vec2( vP.x - t * l, vP.y ) ), x = o / ( mix( vR.x, vR.y, t ) * mix( .35, 1., smoothstep( 0., .55, t ) ) ), x2 = x * x, w = 1. - smoothstep( .25, 1., o / vK.y ); if ( w <= 0. ) discard;
-  vec3 c = vec3( 1., .66, .46 ) * exp( -x2 * 1.15 ) * 15. + vec3( 1., .075, .022 ) * exp( -x2 * .15 ) * 7.5 + vec3( 1., .022, .012 ) * ( .85 / ( 1. + x2 * .22 ) );
+  vec3 c0 = vec3( 1., .66, .46 ), c1 = vec3( 1., .075, .022 ), c2 = vec3( 1., .022, .012 );
+  if ( vH > 2.5 ) { c0 = vec3( .8, 1., .5 ); c1 = vec3( .16, 1., .10 ); c2 = vec3( .05, .8, .06 ); } else if ( vH > 1.5 ) { c0 = vec3( 1., .92, .6 ); c1 = vec3( 1., .48, .04 ); c2 = vec3( 1., .30, .02 ); } else if ( vH > .5 ) { c0 = vec3( .6, .9, 1. ); c1 = vec3( .06, .42, 1. ); c2 = vec3( .02, .22, 1. ); }
+  vec3 c = c0 * exp( -x2 * 1.15 ) * 15. + c1 * exp( -x2 * .15 ) * 7.5 + c2 * ( .85 / ( 1. + x2 * .22 ) );
   gl_FragColor = vec4( c * w * mix( .5, 1.15, t * t ) * vK.z * uBolt, 0. ); }`;
 
 export class Fx {
@@ -111,7 +113,7 @@ export class Fx {
     const quad = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), inst = (cap, names, stride) => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(quad, 3)); g.setIndex([0, 1, 2, 0, 2, 3]); const ib = new THREE.InstancedInterleavedBuffer(new Float32Array(cap * stride), stride, 1); ib.setUsage(THREE.DynamicDrawUsage); names.forEach((k, i) => g.setAttribute(k, new THREE.InterleavedBufferAttribute(ib, 4, i * 4))); g.instanceCount = 0; return [g, ib]; };
     const add = (g, m, o) => { const e = new THREE.Mesh(g, m); e.frustumCulled = false; e.renderOrder = o; e.visible = false; this.scene.add(e); return e; };
     let g; [g, this.pb] = inst(N, ['a0', 'a1', 'a2', 'a3'], STRIDE); this.pm = add(g, mat(P_VS, P_FS), 1); this.tn = quality === 'low' ? 160 : 400; [g, this.tb] = inst(this.tn, ['a0', 'a1'], 8); this.tm = add(g, mat(T_VS, T_FS, true), 2);
-    [g, this.bb] = inst(64, ['a0', 'a1'], 8); this.bm = add(g, mat(B_VS, B_FS, true), 3);
+    [g, this.bb] = inst(160, ['a0', 'a1'], 8); this.bm = add(g, mat(B_VS, B_FS, true), 3);
     const RN = (this.RN = quality === 'low' ? 14 : 28), RP = (this.RP = quality === 'low' ? 32 : 48), rv = RN * RP * 2; g = new THREE.BufferGeometry(); this.rib = Array.from({ length: RN }, () => ({ owner: null, slot: 0, n: 0, live: false, len: 0, life: 1, w0: 0.1, w1: 0.3, P: new Float64Array(RP * 3), A: new Float32Array(RP), I: new Float32Array(RP), D: new Float32Array(RP) }));
     const at = (k, s) => { const a = new THREE.BufferAttribute(new Float32Array(rv * s), s); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, a); return a; }; this.rp = at('position', 3); this.rd = at('aDir', 3); this.rw = at('aW', 4); g.setIndex(new THREE.BufferAttribute(new Uint16Array(RN * (RP - 1) * 6), 1)); g.index.setUsage(THREE.DynamicDrawUsage); this.rm = add(g, mat(R_VS, R_FS), 0);
     this.deb = Array.from({ length: 28 }, () => ({ on: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, life: 1, acc: 0, fire: 1 })); this.st = new WeakMap(); this.fogT = new Float32Array(64).fill(1); this.frame = 0; this.cam = new THREE.Vector3(); this.sim = null; this.imp = 0; this._v = new THREE.Vector3(); this._d = new THREE.Vector3(); this.h = 0;
@@ -145,8 +147,22 @@ export class Fx {
       const K = this.u.uBolt.value, g = (life, s0, s1, r, G, B) => { this.fi[this.p(GLOW, p.x, p.y, p.z, 0, 0, 0, life, s0, s1, r * K, G * K, B * K, 1)] = 0; }, n = this._d.copy(v).normalize().negate(), a = n.x, b = n.y, c = n.z; g(0.07, 6, 3, 26, 15, 9); g(0.18, 8, 4, 8, 0.9, 0.3);
       for (let i = 0; i < 12 * this.lod; i++) { const f = 18 + random() * 62, j = this.p(SPARK, p.x, p.y, p.z, a * f + rnd(38), b * f + rnd(38), c * f + rnd(38), 0.25 + random() * 0.6, 0.26, 0.07, 28 * K, (9 + random() * 9) * K, 4 * K, 1); this.sv[j] = 0.045; this.fi[j] = 0; }
     });
+    this.battleFx(sim, on);
     on('spaceKill', (o) => this.burst(o.pos.x, o.pos.y, o.pos.z, KINDS[o.kind].boom, o.kind));
     return this;
+  }
+  /** Sparks and flashes of a space battle (sim-battle.js). Flashes are kept small and coloured, only a kill is allowed to look like one. */
+  battleFx(sim, on) {
+    const HUE = [[15, 1.1, 0.4], [1, 6, 15], [15, 7, 0.8], [2, 13, 1.6]], F = (p, life, s0, s1, c, k = 1) => { const K = this.u.uBolt.value * k, i = this.p(GLOW, p.x, p.y, p.z, 0, 0, 0, life, s0, s1, c[0] * K, c[1] * K, c[2] * K, 1); this.fi[i] = 0; return i; };
+    const spray = (p, n, c, v, life, back) => { const K = this.u.uBolt.value; for (let i = 0; i < n * this.lod; i++) { const f = back ? 14 + random() * 45 : 0, j = this.p(SPARK, p.x, p.y, p.z, (back ? back.x * f : 0) + rnd(v), (back ? back.y * f : 0) + rnd(v), (back ? back.z * f : 0) + rnd(v), life * (0.4 + random()), 0.24, 0.06, c[0] * K, c[1] * K, c[2] * K, 1); this.sv[j] = 0.045; this.fi[j] = 0; } };
+    on('bolt', (b) => { this.axis(F(b.pos, 0.07, 0.6, 0.2, HUE[b.hue], 1.6), b.vel, 3); F(b.pos, 0.09, 2.4, 0.9, HUE[b.hue], 0.8); }); on('foeBolt', (b) => F(b.pos, 0.1, 3 * b.big, 1, HUE[3], 0.9));
+    on('shieldHit', (o, at) => { F(at, 0.12, 5, 2, [3, 14, 12]); spray(at, 4, [6, 24, 20], 34, 0.3); });
+    on('hullHit', (o, at, v) => { F(at, 0.08, 5, 2.5, [24, 15, 8]); F(at, 0.2, 6, 3, [8, 1.6, 0.4]); spray(at, 11, [28, 14, 4], 36, 0.5, this._d.copy(v).normalize().negate().clone()); });
+    on('hurt', (at, deep) => { if (deep) { spray(at, 12, [28, 14, 4], 26, 0.4); F(at, 0.1, 2.6, 1.2, [20, 10, 4]); } else F(at, 0.12, 2.6, 1, [2, 7, 14], 0.7); });
+    on('arrive', (o) => { const s = o.K.big ? 5 : 1; F(o.pos, 0.55, 46 * s, 6 * s, [1.6, 9, 7]); this.axis(F(o.pos, 0.35, 3 * s, 1, [8, 26, 22]), o.vel, 90 * s); });
+    on('rocketEnd', (m, hit) => { const s = m.M.size, x = m.pos.x, y = m.pos.y, z = m.pos.z; if (!hit) { F(m.pos, 0.2, 6, 2, m.foe ? HUE[3] : [10, 6, 3]); return; } if (m.foe) { F(m.pos, 0.25, 20, 8, [3, 14, 3]); spray(m.pos, 22, [8, 26, 6], 55, 0.6); } else this.burst(x, y, z, 0.35 + 0.45 * s, 'missile'); });
+    on('foeDown', (o) => { const p = o.pos, s = o.K.boom; if (!o.K.big) { this.burst(p.x, p.y, p.z, s, o.mine ? 'sat' : 'thrum'); if (!o.mine) { F(p, 0.8, 44 * s, 12 * s, [0.8, 6, 5]); spray(p, 26, [6, 24, 19], 80, 1.2); } return; }
+      for (let i = 0; i < 6; i++) { const w = this._v.set(rnd(16), rnd(16), -55 + i * 22).applyQuaternion(o.quat).add(p); this.burst(w.x, w.y, w.z, 2.2 + random() * 1.4, 'thrum'); } F(p, 1.6, 230, 60, [1.5, 9, 7.5]); spray(p, 90, [8, 26, 20], 170, 2.4); });
   }
   /** An explosion with no air round it: nothing slows down much, nothing falls, no smoke hangs about. */
   burst(x, y, z, s, kind) {
@@ -154,12 +170,12 @@ export class Fx {
     this.fi[this.p(GLOW, x, y, z, 0, 0, 0, 0.22, 62 * s, 30 * s, 34, 25, 16, 1)] = 0; this.fi[this.p(GLOW, x, y, z, 0, 0, 0, 0.9, 40 * s, 14 * s, 7, 2.4, 0.7, 1)] = 0;
     for (let i = 0; i < (rock ? 12 : 20) * Q; i++) { const d = dir(), v = (9 + random() * 26) * s, c = rock ? 0.3 : 0.12; k = this.p(SMOKE, x + d[0] * 2 * s, y + d[1] * 2 * s, z + d[2] * 2 * s, d[0] * v, d[1] * v, d[2] * v, 0.9 + random() * 1.1, 3 * s, (10 + random() * 6) * s, c, c * 0.95, c * 0.9, 0.85); this.dr[k] = 0.5; this.heat[k] = rock ? 0.8 : 1.15; this.hl[k] = 0.6 + random() * 0.6; this.fi[k] = 0.02; }
     for (let i = 0; i < 46 * Q; i++) { const d = dir(), v = (35 + random() * 110) * sqrt(s); k = this.p(SPARK, x, y, z, d[0] * v, d[1] * v, d[2] * v, 0.8 + random() * 1.5, 0.5 * sqrt(s), 0.12, 28, 14, 5, 1); this.sv[k] = 0.05; this.fi[k] = 0; }
-    const C = { sat: [0.85, 0.6, 0.2], drone: [0.9, 0.2, 0.12], saucer: [0.6, 0.68, 0.72] }[kind] || [0.38, 0.33, 0.29];
+    const C = { sat: [0.85, 0.6, 0.2], drone: [0.9, 0.2, 0.12], saucer: [0.6, 0.68, 0.72], thrum: [0.72, 0.78, 0.74], missile: [0.2, 0.2, 0.2] }[kind] || [0.38, 0.33, 0.29];
     for (let i = 0; i < 20 * Q; i++) { const d = dir(), v = 8 + random() * 34; k = this.p(CHUNK, x, y, z, d[0] * v, d[1] * v, d[2] * v, 2 + random() * 2.5, (0.5 + random() * 1.1) * s, 0.2, ...C, 1); this.rv[k] = rnd(9); this.fi[k] = 0; }
   }
   /** In space the camera, the player and the wreckage all race along together: whatever was alive last frame moves with the player. */
   carry(p, dt) {
-    const c = this.car || (this.car = { on: false, x: 0, y: 0, z: 0 }), on = !!(p && p.P && p.P.space && p.pos.y > 80000);
+    const c = this.car || (this.car = { on: false, x: 0, y: 0, z: 0 }), on = !!(p && p.P && p.P.space && p.pos.y > 80000) && !(this.sim && this.sim.battle && this.sim.battle.active);      // a battle stands still in the world
     if (on && c.on) { const m = p.shift, dx = p.pos.x - c.x - m.x * dt, dy = p.pos.y - c.y - m.y * dt, dz = p.pos.z - c.z - m.z * dt; for (let q = 0; q < this.n; q++) { const i = this.order[q]; if (this.age[i] > 0) { this.x[i] += dx; this.y[i] += dy; this.z[i] += dz; } } }
     c.on = on; if (on) { c.x = p.pos.x; c.y = p.pos.y; c.z = p.pos.z; }
   }
@@ -213,10 +229,6 @@ export class Fx {
     const v = this._v, y = p.pos.y;
     if (p.burn > 0.1 && y < 60000) { W([0, 0, 12]); const a = clamp(1 - (y - 30000) / 30000), s = 1 + y / 9000; this.trail(p, 2, v.x, v.y, v.z, 14 * far / lod, (x, Y, z, k) => { const j = this.puff(x, Y, z, rnd(2), rnd(2), rnd(2), 5 + random() * 3, 1.1, 7 * s, 0.93, 0.55 * a, 0.4, 0.05); this.age[j] = dt * k; this.axis(j, V, 7); }); }
     if (p.smoke) { W([0, -0.1, 5.5]); this.trail(p, 3, v.x, v.y, v.z, 4.6 * far / lod, (x, Y, z, k) => { const j = this.puff(x, Y, z, V.x * 0.02 + rnd(0.5), V.y * 0.02 + rnd(0.5), V.z * 0.02 + rnd(0.5), 9 + random() * 5, 0.45, 5.2 + random() * 1.6, 0.96, 0.6, 0.4, 0.03); this.age[j] = dt * k; this.axis(j, V, 2.6); }); }
-    if (p.P.orbiter && p.grip < 0.5 && p.auto === 'off') { // thrusters: short white jets on the side away from where the stick sends the ship
-      const s = p.stick, A = p.ax, D = this._d, jet = (k, x, Y, z, a, b) => { if (k < 0.12 || random() > dt * 60 * lod) return; W([x, Y, z]); D.set(A[0] * a + A[3] * b, A[1] * a + A[4] * b, A[2] * a + A[5] * b).multiplyScalar(24 + random() * 10); const i = this.puff(v.x, v.y, v.z, D.x + rnd(1.5), D.y + rnd(1.5), D.z + rnd(1.5), 0.13 + random() * 0.08, 0.07, 0.62, 0.95, 0.20 * min(1, k * 1.3), 0.6); this.axis(i, D, 1.1); this.fi[i] = 0.01; };
-      jet(s.r, -1.1, 0, -8, -1, 0.1); jet(-s.r, 1.1, 0, -8, 1, 0.1); jet(s.p, 0, -0.8, -8.2, 0, -1); jet(-s.p, 0, 0.55, -8.4, 0, 1); jet(s.y, -4.6, -0.2, 3.4, 0, 1); jet(s.y, 4.6, -0.75, 3.4, 0, -1); jet(-s.y, 4.6, -0.2, 3.4, 0, 1); jet(-s.y, -4.6, -0.75, 3.4, 0, -1);
-    }
     const h = clamp((p.heat - 0.06) / 0.5); if (h > 0) {                    // shock layer under the nose and belly, wake behind
       for (let i = 0; i < 16; i++) { const t = i / 15, f = 0.7 + random() * 0.6; W([rnd(0.5 + 2.6 * t), -0.9 - random() * 0.5, -10 + 17 * t]); this.glow(v.x, v.y, v.z, (1.6 + 1.8 * t) * f, 9, 3.2, 0.9, h * 0.55 * f); }
       const d = this._d.copy(V); for (let i = 0; i < 9; i++) { const q = random(); W([rnd(3.2), rnd(0.9), 6]); const L = 8 + q * 34; v.addScaledVector(d, -L / max(sp, 1)); this.axis(this.glow(v.x, v.y, v.z, 0.7 + q, 8, 2.6, 1.1, h * 0.5 * (1 - q * 0.7)), V, 10 + q * 12); }
@@ -228,7 +240,7 @@ export class Fx {
       if (p.firing && p.ammo !== 0 && M.gun) { W(M.gun); const f = 0.6 + random() * 0.8, x = v.x, y = v.y, z = v.z; this.glow(x, y, z, 1.5 * f, 26, 15, 5); this.axis(this.glow(x, y, z, 0.35 * f, 40, 24, 9), this._d.set(0, 0, -50).applyQuaternion(p.quat), 1.3 * f); if (random() < 0.5 * lod) this.puff(x, y, z, V.x * 0.9, V.y * 0.9, V.z * 0.9, 0.35, 0.25, 1.1, 0.7, 0.16, 1); }
       const hg = (p.g || 1) - 4.6; if (near && p.kind !== 'bear') for (const s of [1, -1]) { W(M.tip, s); this.ribbon(p, s, hg > 0 && sp > 110, v.x, v.y, v.z, clamp(hg / 2.5) * 0.42, 7, 0.8, 0.06, 0.3); }
       if (fighter && near && hg > 0.9) for (const s of [1, -1]) if (random() < dt * 55 * lod) { W(M.lerx, s); this.axis(this.puff(v.x, v.y, v.z, V.x * 0.93 + rnd(3), V.y * 0.93 + rnd(3), V.z * 0.93 + rnd(3), 0.28, 0.45, 1.5, 0.92, clamp((hg - 0.9) / 3) * 0.32, 0), V, 1.3); }
-      if (p.burn > 0.1 || p.smoke || p.heat > 0.06 || p.P.orbiter && p.grip < 0.5) this.special(p, W, V, sp, lod, dt, far); const on = p.pos.y > 2500 && p.pos.y < 24000 && sp > 90 && !(p.burn > 0.1), bear = p.kind === 'bear'; M.engines.forEach((q, e) => { W(q).addScaledVector(V, -(bear ? 14 : 7) / max(sp, 1)); this.ribbon(p, 10 + e, on, v.x, v.y, v.z, clamp((p.pos.y - 2500) / 900) * 0.5, sp * 0.34, bear ? 15 : 11, 0.5, bear ? 6 : 4.5); });
+      if (p.burn > 0.1 || p.smoke || p.heat > 0.06) this.special(p, W, V, sp, lod, dt, far); const on = p.pos.y > 2500 && p.pos.y < 24000 && sp > 90 && !(p.burn > 0.1), bear = p.kind === 'bear'; M.engines.forEach((q, e) => { W(q).addScaledVector(V, -(bear ? 14 : 7) / max(sp, 1)); this.ribbon(p, 10 + e, on, v.x, v.y, v.z, clamp((p.pos.y - 2500) / 900) * 0.5, sp * 0.34, bear ? 15 : 11, 0.5, bear ? 6 : 4.5); });
       if (p.onGround && p.ab > 0.25 && random() < dt * 30 * lod) { v.set(rnd(1.5), -1.6, 13 + random() * 8).applyQuaternion(p.quat).add(p.pos); this.puff(v.x, v.y, v.z, V.x * 0.3 + rnd(3), 1 + random() * 1.5, V.z * 0.3 + rnd(3), 2 + random(), 1, 6, 0.55, 0.1, 0.8, 0.8); }
       const w = this.sim && this.sim.world; if (near && fighter && p.agl < 22 && sp > 110 && w && w.isWater && random() < dt * 60 * lod && w.isWater(p.pos.x, p.pos.z)) { const i = this.p(SMOKE, p.pos.x - V.x * 0.09 + rnd(3), p.pos.y - p.agl + 0.5, p.pos.z - V.z * 0.09 + rnd(3), V.x * 0.12 + rnd(5), 5 + random() * 7, V.z * 0.12 + rnd(5), 1.6 + random(), 1, 5.5, 0.88, 0.92, 0.95, 0.32 * (1 - p.agl / 22)); this.gr[i] = -5; this.dr[i] = 0.8; }
     } else for (const r of this.rib) if (r.owner === p) r.live = false;
@@ -257,6 +269,11 @@ export class Fx {
         const k = clamp(1.25 - (f.age || 0) / 4) * (0.8 + random() * 0.4), x = f.pos.x, y = f.pos.y, z = f.pos.z, V = f.vel; this.glow(x, y, z, 1.5, 46, 36, 26, k); this.glow(x, y, z, 9, 3.2, 1.8, 1, k);
         if (random() < dt * 45 * lod) { const j = this.p(SPARK, x, y, z, V.x * 0.3 + rnd(9), V.y * 0.3 + rnd(9), V.z * 0.3 + rnd(9), 0.4 + random() * 0.5, 0.09, 0.03, 30, 19, 9, 1); this.gr[j] = -7; this.sv[j] = 0.03; this.fi[j] = 0; }
         this.trail(f, 0, x, y, z, (4.5 * (1 + C.distanceTo(f.pos) / 2500)) / lod, (a, b, c) => this.axis(this.puff(a, b, c, rnd(0.8), rnd(0.8), rnd(0.8), 2.6 + random() * 1.5, 0.4, 2.6, 0.85, 0.34, 0.5, 0.3), V, 3.6));
+      }
+      const T = sim.battle; if (T && T.active) {
+        for (const m of T.missiles) { v.set(0, 0, 1.6 * m.M.size).applyQuaternion(m.quat).add(m.pos); const K = u.uBolt.value, s = m.M.size, f = 0.8 + random() * 0.4, c = m.foe ? [2, 13, 1.6] : [13, 9, 6]; this.glow(v.x, v.y, v.z, (m.foe ? 3.6 : 1.5) * s * f, c[0] * 2, c[1] * 2, c[2] * 2, K); this.glow(v.x, v.y, v.z, 7 * s * f, c[0], c[1], c[2], K * 0.16);
+          this.trail(m, 0, v.x, v.y, v.z, 7 / lod, (x, y, z, k) => { const g = this.p(GLOW, x, y, z, rnd(1), rnd(1), rnd(1), 0.7, 0.75 * s, 0.25 * s, (m.foe ? 0.6 : 2.2) * K, (m.foe ? 4.5 : 2.6) * K, (m.foe ? 0.6 : 3.4) * K, 1); this.age[g] = dt * k; this.fi[g] = 0; this.axis(g, m.vel, 4.5); }); }
+        for (const d of T.decoys) { const k = clamp(1.3 - d.age / 2.6) * (0.7 + random() * 0.5) * u.uBolt.value; this.glow(d.pos.x, d.pos.y, d.pos.z, 1.4, 24, 17, 26, k); this.glow(d.pos.x, d.pos.y, d.pos.z, 8, 2, 1.2, 2.6, k); }
       }
       for (const e of this.deb) if (e.on) {
         e.t += dt; if (e.t > e.life || e.y < 0) { e.on = 0; continue; } const k = exp(-0.35 * dt); e.vx *= k; e.vy = e.vy * k - 9.8 * dt; e.vz *= k; e.x += e.vx * dt; e.y += e.vy * dt; e.z += e.vz * dt;
@@ -299,7 +316,8 @@ export class Fx {
     this.tm.geometry.instanceCount = n; this.tm.visible = n > 0; this.tm.position.copy(C); if (n) { this.tb.clearUpdateRanges(); this.tb.addUpdateRange(0, n * 8); this.tb.needsUpdate = true; }
   }
   writeBolts(sim, C) {
-    const O = sim && sim.orbital, B = this.bb.array; let n = 0; if (O) for (const s of O.bolts) { if (n >= 64) break; const w = n * 8, q = sim.player.pos, V = s.vel.length(), L = min(BOLT.len, max(s.age, 0.016) * V) / V; B[w] = q.x - C.x + s.rel.x; B[w + 1] = q.y - C.y + s.rel.y; B[w + 2] = q.z - C.z + s.rel.z; B[w + 3] = clamp((BOLT.life - s.age) * 4); B[w + 4] = s.vel.x * L; B[w + 5] = s.vel.y * L; B[w + 6] = s.vel.z * L; B[w + 7] = 0; n++; }
+    const O = sim && sim.orbital, B = this.bb.array; let n = 0; if (O) for (const s of O.bolts) { if (n >= 64) break; const w = n * 8, q = sim.player.pos, V = s.vel.length(), L = min(BOLT.len, max(s.age, 0.016) * V) / V; B[w] = q.x - C.x + s.rel.x; B[w + 1] = q.y - C.y + s.rel.y; B[w + 2] = q.z - C.z + s.rel.z; B[w + 3] = min(0.999, clamp((BOLT.life - s.age) * 4)); B[w + 4] = s.vel.x * L; B[w + 5] = s.vel.y * L; B[w + 6] = s.vel.z * L; B[w + 7] = 0; n++; }
+    const T = sim && sim.battle; if (T && T.active) for (const s of T.bolts) { if (n >= 160) break; const w = n * 8, V = s.vel.length(), L = min(s.foe ? 17 : 26, max(s.age, 0.016) * V) / V; B[w] = s.pos.x - C.x; B[w + 1] = s.pos.y - C.y; B[w + 2] = s.pos.z - C.z; B[w + 3] = Math.floor(s.big * 2) + min(0.999, clamp((s.life - s.age) * 4)); B[w + 4] = s.vel.x * L; B[w + 5] = s.vel.y * L; B[w + 6] = s.vel.z * L; B[w + 7] = s.hue; n++; }
     this.bm.geometry.instanceCount = n; this.bm.visible = !!O; this.bm.position.copy(C); if (n) { this.bb.clearUpdateRanges(); this.bb.addUpdateRange(0, n * 8); this.bb.needsUpdate = true; }
   }
   dispose() { for (const m of [this.pm, this.tm, this.bm, this.rm]) { m.geometry.dispose(); m.material.dispose(); } this.tex.dispose(); this.dummy.dispose(); }
